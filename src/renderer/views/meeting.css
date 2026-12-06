@@ -1,0 +1,55 @@
+.ws-view-meeting {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 520px;
+}
+
+.meeting-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.meeting-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--canvas);
+}
+.meeting-host .capture-bar { border-bottom: 1px solid var(--line-soft); }
+.meeting-host .panels { flex: 1 1 auto; min-height: 0; }
+.meeting-host .composer { border-top: 1px solid var(--line-soft); }
+/* 电平行在操作栏之下（与悬浮窗一致） */
+.meeting-host .audio-channels { border-top: 1px solid var(--line-soft); }
+/* 与悬浮窗保持一致：收音模式 / 画像预设 / 回答模式 只在主页调整，这里只留只读摘要 */
+.ws-view-meeting .capture-mode,
+.ws-view-meeting #answerModeSelect,
+.ws-view-meeting #candidateSelect { display: none; }
+/* 「面试官发言」与声道切换在底部操作栏（与悬浮窗一致），这里整条隐藏 */
+.ws-view-meeting .capture-bar { display: none; }
+.ws-view-meeting .lite-summary {
+  display: block;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted-soft);
+}
+

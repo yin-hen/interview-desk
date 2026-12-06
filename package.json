@@ -1,0 +1,52 @@
+{
+  "name": "interview-assistant",
+  "productName": "面试助手",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/main/index.mjs",
+  "description": "Floating interview assistant: global shortcuts, click-through overlay, screenshot upload, live transcription to LLM.",
+  "author": "面试助手",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yin-hen/interview-desk.git"
+  },
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "start:all": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-all.ps1",
+    "dev": "electron . --dev",
+    "smoke": "electron . --smoke",
+    "ui:shot": "electron . --ui-shot --disable-gpu",
+    "settings:shot": "electron . --settings-ui-shot --disable-gpu",
+    "settings:save-test": "electron . --settings-save-test --disable-gpu",
+    "history:ui-test": "electron . --history-ui-test --disable-gpu",
+    "workspace:ui-test": "electron . --workspace-ui-test --disable-gpu",
+    "startup:ui-test": "electron . --startup-ui-test --disable-gpu",
+    "workspace": "electron . --workspace",
+    "capture:test": "electron . --capture-test --disable-gpu",
+    "capture:all-test": "electron . --capture-all-test --disable-gpu",
+    "capture:save-test": "electron scripts/capture-save-test.mjs --disable-gpu",
+    "region:test": "electron . --region-test --disable-gpu",
+    "display:info": "electron scripts/display-info.mjs --disable-gpu",
+    "vision:e2e": "electron scripts/vision-e2e.mjs --disable-gpu",
+    "vision:vl-test": "electron scripts/vision-vl-test.mjs --disable-gpu",
+    "vision:ui-test": "electron . --vision-ui-test --disable-gpu",
+    "vision:gate-test": "electron . --vision-gate-test --disable-gpu",
+    "audio:cancel-test": "node scripts/audio-cancel-test.mjs",
+    "audio:pipeline-test": "node scripts/audio-pipeline-test.mjs",
+    "audio:realtime-test": "electron scripts/audio-realtime-test.mjs --disable-gpu",
+    "selftest": "node scripts/selftest.mjs",
+    "history:test": "electron scripts/history-test.mjs --disable-gpu",
+    "knowledge:test": "electron scripts/knowledge-test.mjs --disable-gpu",
+    "security:test": "electron scripts/security-test.mjs --disable-gpu",
+    "storage:test": "electron scripts/storage-test.mjs --disable-gpu",
+    "asr:lifecycle-test": "electron scripts/asr-lifecycle-test.mjs --disable-gpu",
+    "mock": "node scripts/mock-server.mjs",
+    "asr:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-local-asr.ps1",
+    "asr:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop-local-asr.ps1"
+  },
+  "devDependencies": {
+    "electron": "^43.8.10"
+  }
+}

@@ -1,0 +1,19 @@
+/* 设置弹窗在工作台里变成普通页面：去掉遮罩、居中和关闭按钮，交给外壳滚动 */
+.ws-view-settings .modal {
+  position: static;
+  inset: auto;
+  display: block;
+  padding: 0;
+  background: none;
+  backdrop-filter: none;
+  z-index: auto;
+}
+.ws-view-settings .modal-card {
+  max-width: none;
+  max-height: none;
+  border-radius: 12px;
+  box-shadow: none;
+}
+.ws-view-settings .modal-card > header { display: none; }
+.ws-view-settings .modal-body { overflow: visible; }
+.ws-view-settings .settings-tabs { border-radius: 10px; }

@@ -1,0 +1,43 @@
+node_modules/
+dist/
+out/
+*.log
+*.tmp
+*.temp
+.analysis/
+.DS_Store
+Thumbs.db
+.env
+.env.*
+test-artifacts/
+
+# Local documentation and rollback copies
+/docs/
+*.bak
+*.bak-*
+
+# Portable builds and user data
+面试助手-win32-x64/
+.面试助手-win32-x64.previous/
+面试助手-*-win64.zip
+.portable-build-*/
+.build-portable.lock
+/data/
+/analysis-tmp/
+/logs/
+/screenshots/
+config.json
+history.json
+model-presets.json
+model-presets.json.bak
+model-presets.broken-*.json
+knowledge-base.json
+knowledge-vectors.json
+secrets.json
+
+# Local credentials and editor files
+*.pem
+*.key
+/.idea/
+/.vscode/
+Desktop.ini

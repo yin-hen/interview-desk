@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    />
+    <title>选择截图区域</title>
+    <link rel="stylesheet" href="./region.css" />
+  </head>
+  <body>
+    <img id="screen" alt="" draggable="false" />
+    <div id="stage">
+      <div id="selection" hidden></div>
+      <div id="hint">
+        <strong>拖拽选择题目区域</strong>
+        <span>Enter 识别并答题 · Esc 取消</span>
+      </div>
+      <div id="toolbar" hidden>
+        <button class="primary" id="btnAnswer">识别并答题</button>
+        <button id="btnSave">仅保存</button>
+        <button id="btnCancel">取消</button>
+      </div>
+    </div>
+    <script src="./region.js"></script>
+  </body>
+</html>

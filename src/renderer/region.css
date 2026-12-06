@@ -1,0 +1,94 @@
+:root {
+  --accent: #cc785c;
+  --panel: rgba(250, 249, 245, 0.96);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #000;
+  cursor: crosshair;
+  user-select: none;
+  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+
+#screen {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 20, 19, 0.24);
+}
+
+#selection {
+  position: absolute;
+  border: 2px solid var(--accent);
+  background: transparent;
+  box-shadow: 0 0 0 100vmax rgba(20, 20, 19, 0.52);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+#hint {
+  position: fixed;
+  left: 50%;
+  top: 22px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 15px;
+  border: 1px solid #e6dfd8;
+  border-radius: 999px;
+  background: var(--panel);
+  color: #141413;
+  font-size: 12px;
+  box-shadow: 0 8px 28px rgba(20, 20, 19, 0.18);
+  pointer-events: none;
+}
+
+#hint span { color: #6c6a64; }
+
+#toolbar {
+  position: fixed;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #e6dfd8;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(20, 20, 19, 0.22);
+  cursor: default;
+}
+
+#toolbar button {
+  border: 1px solid #e6dfd8;
+  border-radius: 8px;
+  background: #f5f0e8;
+  color: #252523;
+  padding: 7px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#toolbar button:hover { background: #efe9de; }
+#toolbar button.primary {
+  border: 0;
+  background: #cc785c;
+  color: #ffffff;
+}
+#toolbar button.primary:hover {
+  background: #a9583e;
+}

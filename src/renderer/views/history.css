@@ -1,0 +1,301 @@
+/* 场次记录：一条一个面试场次，点开看问答 / 观测统计 / 录音 */
+.ws-view-history .sr-host {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ws-view-history .sr-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ws-view-history .sr-toolbar input {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 360px;
+  background: var(--surface-input);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+}
+.ws-view-history .sr-toolbar input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 15%, transparent);
+}
+.ws-view-history .sr-count {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ws-view-history .sr-spacer { flex: 1 1 auto; }
+
+.ws-view-history .sr-progress {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: var(--body);
+  background: var(--surface-soft);
+  border: 1px solid var(--line-soft);
+}
+
+.ws-view-history .sr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ws-view-history .sr-item {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-input);
+  overflow: hidden;
+}
+.ws-view-history .sr-item.open {
+  border-color: var(--line-strong);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--shadow-color) 6%, transparent);
+}
+
+.ws-view-history .sr-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+.ws-view-history .sr-head:hover { background: var(--surface-soft); }
+.ws-view-history .sr-head:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.ws-view-history .sr-caret {
+  width: 12px;
+  color: var(--muted);
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.ws-view-history .sr-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-view-history .sr-rename {
+  min-width: 180px;
+  max-width: 320px;
+  background: var(--surface-input);
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  color: var(--ink);
+  padding: 4px 8px;
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+}
+.ws-view-history .sr-tag {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--primary-active);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 34%, transparent);
+}
+.ws-view-history .sr-time {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ws-view-history .sr-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ws-view-history .sr-badge {
+  font-size: 11px;
+  color: var(--body);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-card);
+  border: 1px solid var(--line-soft);
+  white-space: nowrap;
+}
+.ws-view-history .sr-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.ws-view-history .sr-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ws-view-history .sr-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ws-view-history .sr-block-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  padding-top: 6px;
+}
+.ws-view-history .sr-engine {
+  background: var(--surface-input);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+  font-size: 11px;
+  padding: 2px 6px;
+  max-width: 260px;
+}
+.ws-view-history .sr-stat {
+  font-size: 11.5px;
+  color: var(--body);
+  line-height: 1.6;
+}
+.ws-view-history .sr-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ws-view-history .sr-rec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: var(--surface-soft);
+}
+.ws-view-history .sr-rec-meta {
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--body);
+  line-height: 1.6;
+}
+.ws-view-history .sr-rec-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ws-view-history .sr-qa {
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+.ws-view-history .sr-qa-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.ws-view-history .sr-qa-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.ws-view-history .sr-q {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ws-view-history .sr-a {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--body);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.ws-view-history .sr-a.muted { color: var(--muted); }
+
+.ws-view-history .sr-empty {
+  margin: 0;
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--muted);
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+}
+
+/* 展开体里的小节：录音与转写 / 问答记录，默认收起 */
+.ws-view-history .sr-section-head {
+  cursor: pointer;
+  gap: 6px;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  border-radius: 8px;
+  user-select: none;
+}
+.ws-view-history .sr-section-head:hover {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+.ws-view-history .sr-section-head:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.ws-view-history .sr-section-title { min-width: 0; }
+.ws-view-history .sr-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ws-view-history .sr-engine-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* 问答记录小节顶部的操作条（导出本场问答题） */
+.sr-section-tools {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+}
+
+.sr-bank-position { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.sr-bank-select { font-size: 12px; }

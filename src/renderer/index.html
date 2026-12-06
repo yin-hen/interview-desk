@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'"
+    />
+    <title>面试助手</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="titlebar" id="titlebar">
+        <div class="brand">
+          <span class="dot" id="statusDot"></span>
+          <span class="name">面试助手</span>
+          <span class="tag" id="statusText">待机</span>
+          <span class="tag warn" id="throughTag" hidden>穿透中</span>
+          <span class="tag warn" id="ephemeralTag" hidden title="临时窗口：本次不保存任何文件，关闭悬浮窗后即无痕">临时</span>
+          <button class="health-pill" id="serviceHealthPill" type="button" hidden title="ASR / LLM 服务状态">
+            <span class="health-dot" aria-hidden="true"></span>
+            <span class="health-label" id="serviceHealthLabel"></span>
+          </button>
+        </div>
+        <div class="controls">
+          <button class="icon" id="btnPin" title="置顶" aria-label="置顶">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l-1 5 4 3v3H6v-3l4-3-1-5Z" /><path d="M12 14v7" /></svg>
+          </button>
+          <button class="icon" id="btnShield" title="防截屏" aria-label="防截屏">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.7-7 9-4-1.3-7-4.5-7-9V6l7-3Z" /><path d="M9.5 12.2l1.8 1.9 3.4-3.6" /></svg>
+          </button>
+          <button class="icon" id="btnThrough" title="鼠标穿透" aria-label="鼠标穿透">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v10.5h3L7 21l3 .9 2.2-6.4H15L6 3Z" /></svg>
+          </button>
+          <button
+            class="icon"
+            id="btnMinimal"
+            type="button"
+            title="极简窗口（只留提问、答案与收音）"
+            aria-label="极简窗口"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M4 14h16" /></svg>
+          </button>
+          <button class="icon" id="btnHide" title="隐藏" aria-label="隐藏">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+          </button>
+          <button class="icon" id="btnCloseOverlay" title="关闭悬浮窗（回到工作台）" aria-label="关闭悬浮窗">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="ephemeral-notice" id="ephemeralNotice" role="status" hidden>
+        <span class="ephemeral-notice-text">
+          临时窗口：全新开始，不载入场次历史；不保存录音、截图与问答，关闭后自动清空，不留痕迹。
+        </span>
+        <button
+          class="ephemeral-notice-close"
+          id="btnCloseEphemeralNotice"
+          type="button"
+          aria-label="关闭这条提示"
+          title="关闭这条提示"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+
+      <div class="capture-bar" id="captureBar">
+        <label class="capture-mode" for="audioCaptureMode">
+          <span>收音模式</span>
+          <select id="audioCaptureMode" class="mini-select capture-select">
+            <option value="channel">双轨分离（系统声 + 麦克风，默认）</option>
+            <option value="single-manual">同房间手动门控（共用一个麦克风或扬声器）</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="alert-bar" id="alertBar" role="alert" hidden>
+        <span class="alert-text" id="alertText"></span>
+        <button class="link" id="btnAlertRetry" type="button" hidden>重试</button>
+        <button class="link" id="btnAlertAction" type="button">查看设置</button>
+        <button class="link" id="btnAlertClose" type="button">忽略</button>
+      </div>
+
+      <main class="panels">
+        <section class="panel transcript">
+          <div class="panel-head">
+            <span>面试官提问</span>
+            <span class="lite-summary" id="liteSummary"></span>
+            <div class="panel-tools">
+              <select id="answerModeSelect" class="mini-select mode-select" title="选择回答模式：仅简历LLM / 纯本地召回 / 召回+大模型润色">
+                <option value="rag-llm">召回+润色</option>
+                <option value="profile-llm">仅简历LLM</option>
+                <option value="local-recall">纯本地召回</option>
+              </select>
+              <select id="candidateSelect" class="mini-select" title="切换个人简历 / 目标岗位预设"></select>
+              <button class="link" id="btnClear">清空</button>
+            </div>
+          </div>
+          <div class="scroll" id="transcriptList">
+            <p class="empty" data-idle-hint="1">按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> 开始收音</p>
+          </div>
+          <div
+            class="panel-resizer"
+            id="panelResizer"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="调整「面试官提问」与「答案」的高度"
+            tabindex="0"
+            title="拖拽调整上下两个框的高度（双击恢复默认）"
+          >
+            <span class="panel-resizer-grip" aria-hidden="true"></span>
+          </div>
+        </section>
+
+        <section class="panel answer">
+          <div class="panel-head">
+            <span>答案</span>
+            <div class="panel-tools">
+              <span class="hint" id="answerHint"></span>
+              <button class="link danger" id="btnStopAnswer" type="button" hidden title="停止生成">
+                <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5" /></svg>
+                <span class="tool-label">停止</span>
+              </button>
+              <button class="link" id="btnCopyAnswer" type="button" hidden title="复制答案">
+                <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="10" height="11" rx="2" /><path d="M5 15V5.5A1.5 1.5 0 0 1 6.5 4H15" /></svg>
+                <span class="tool-label">复制</span>
+              </button>
+              <button class="link" id="btnAnswerFontDown" type="button" title="缩小答案字号（Ctrl+Shift+↓）">A-</button>
+              <button class="link" id="btnAnswerFontUp" type="button" title="放大答案字号（Ctrl+Shift+↑）">A+</button>
+              <button class="link" id="btnKeyHighlight" type="button" title="高亮结论 / 重点句" aria-pressed="false">重点</button>
+              <button class="link" id="btnPromptMode" type="button" title="折叠提问区并放大答案便于照读">
+                <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" /></svg>
+                <span class="tool-label">提词</span>
+              </button>
+              <button class="link" id="btnVisionSource" type="button" hidden>识别依据</button>
+              <button class="link" id="btnHistory" type="button" title="历史记录">
+                <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></svg>
+                <span class="tool-label">历史</span>
+              </button>
+            </div>
+          </div>
+          <div class="answer-knowledge-bar recall-box" id="answerKnowledgeBar" hidden>
+            <div class="knowledge-bar-top">
+              <div class="recall-head-left">
+                <span class="knowledge-badge" id="answerKnowledgeBadge"></span>
+                <span class="recall-status-text" id="recallStatusText"></span>
+              </div>
+              <div class="recall-head-actions">
+                <button class="link" id="btnToggleRecallBox" type="button" hidden>收起召回</button>
+                <button class="link on" id="btnRetryLlmPolish" type="button" hidden title="带召回原文重试大模型润色">重试润色</button>
+                <button class="link" id="btnAddToBank" type="button" hidden title="把这道题和当前答案加入高频题库（不绑定岗位，所有画像预设都能命中）">加入题库</button>
+                <button class="link on" id="btnForceLlmReask" type="button" hidden title="跳过本地题库直出或纯本地召回，改为调用大模型实时作答">改用 LLM 重答</button>
+              </div>
+            </div>
+            <details class="rag-citations recall-details" id="answerCitations" hidden>
+              <summary id="answerCitationsSummary">召回参考原文</summary>
+              <div class="rag-citations-list recall-list" id="answerCitationsList"></div>
+            </details>
+          </div>
+          <div class="scroll" id="answerBody">
+            <p class="empty">转写完成后会自动生成答案，也可以手动输入问题。</p>
+          </div>
+        </section>
+      </main>
+
+      <footer class="composer">
+        <button class="pill" id="btnAudio" type="button">
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7" /></svg>
+          <span id="audioBtnLabel">开始收音</span>
+        </button>
+        <button class="pill" id="btnInterviewer" type="button" hidden>
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a4 4 0 0 1 4 4v5a4 4 0 0 1-8 0V7a4 4 0 0 1 4-4Z" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" /></svg>
+          <span id="interviewerBtnLabel">面试官发言</span>
+        </button>
+        <button class="link ch-switch" id="btnSwitchInterviewer" type="button" hidden title="点击切换混合模式下的面试官通道"></button>
+        <button class="pill" id="btnShot" type="button" title="截屏答题；Shift+点击仅保存">
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.2-2h4.6l1.2 2h2A2.5 2.5 0 0 1 20 8.5v9A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5v-9Z" /><circle cx="12" cy="13" r="3.2" /></svg>
+          <span class="pill-label">截屏答题</span>
+        </button>
+        <button
+          class="icon composer-icon"
+          id="btnInputToggle"
+          type="button"
+          title="手动输入问题"
+          aria-label="手动输入问题"
+          aria-expanded="false"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2.5" /><path d="M8 10h8M8 14h5" /></svg>
+        </button>
+        <div class="composer-input">
+          <input id="questionInput" placeholder="手动输入问题，回车发送" />
+          <button class="send" id="btnSend" type="button" title="发送问题">↵</button>
+        </div>
+      </footer>
+
+      <section class="meter" aria-hidden="true"><div class="bar" id="levelBar"></div></section>
+      <div class="audio-channels" id="audioChannels" hidden>
+        <span class="ch-item" id="chLoopback" hidden>
+          <span class="ch-label">系统声</span>
+          <span class="ch-bar-wrap"><span class="ch-bar" id="levelLoopback"></span></span>
+        </span>
+        <span class="ch-item" id="chMic" hidden>
+          <span class="ch-label">麦</span>
+          <span class="ch-bar-wrap"><span class="ch-bar mic" id="levelMic"></span></span>
+        </span>
+        <span class="ch-degraded" id="audioDegradedTag" hidden></span>
+        <button class="pill small-pill reconnect-btn" id="btnReconnectAudio" type="button" hidden>设备已断开 · 点击重连</button>
+      </div>
+
+
+    </div>
+
+    <div class="modal" id="settings" hidden>
+      <div class="modal-card settings-card">
+        <header>
+          <h2>设置</h2>
+          <button class="icon modal-close" id="btnCloseSettings" type="button" title="关闭设置" aria-label="关闭设置">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </header>
+        <nav class="settings-tabs" id="settingsTabs" role="tablist" aria-label="设置分类">
+          <button class="settings-tab active" type="button" role="tab" aria-selected="true" data-tab-target="models">模型与简历</button>
+          <button class="settings-tab" type="button" role="tab" aria-selected="false" data-tab-target="audio">语音音频</button>
+          <button class="settings-tab" type="button" role="tab" aria-selected="false" data-tab-target="capture">截图视觉</button>
+          <button class="settings-tab" type="button" role="tab" aria-selected="false" data-tab-target="data">数据与隐私</button>
+          <button class="settings-tab" type="button" role="tab" aria-selected="false" data-tab-target="system">窗口与快捷键</button>
+        </nav>
+        <div class="modal-body">
+          <fieldset data-settings-tab="models">
+            <legend>模型连接与预设</legend>
+            <p class="field-help">LLM、语音识别、向量与视觉模型的地址、模型名与 API Key 已集中到工作台的「模型配置」页，并可用预设一键切换。</p>
+            <div class="inline-row wrap-row">
+              <button class="pill small-pill" id="btnOpenModelsPage" type="button">打开模型配置页</button>
+              <span class="hint" id="modelsPageHint"></span>
+            </div>
+          </fieldset>
+
+          <fieldset data-settings-tab="models-conn" data-models-section="llm">
+            <legend>LLM 连接</legend>
+            <label>Base URL<input id="llmBaseUrl" placeholder="https://api.openai.com/v1" /></label>
+            <label>API Key<input id="llmApiKey" type="password" placeholder="留空保持已保存的 Key；也可填环境变量名，如 DASHSCOPE_API_KEY" autocomplete="off" /></label>
+            <div class="inline-row">
+              <button class="link" id="btnClearLlmKey" type="button">清除已保存 Key</button>
+              </div>
+            <label>模型<input id="llmModel" /></label>
+          </fieldset>
+
+          <fieldset data-settings-tab="models">
+            <legend>LLM 回答与提示词</legend>
+            <label>回答模式
+              <select id="llmAnswerMode">
+                <option value="rag-llm">模式三：召回 + 大模型润色（推荐 · 秒出召回原文 + 断网兜底）</option>
+                <option value="profile-llm">模式一：仅简历上下文 + LLM（不检索本地题库/文档）</option>
+                <option value="local-recall">模式二：纯本地混合检索召回（不调用大模型）</option>
+              </select>
+            </label>
+            <p class="field-help">三种模式已解耦：模式三会先在小窗展示完整召回原文再交由大模型润色；若大模型超时或报错，自动使用召回原文作答并支持一键重试润色。</p>
+            <label>答案模板
+              <select id="llmAnswerTemplate">
+                <option value="auto">自动（按题型选择）</option>
+                <option value="concise">简答（结论 + 要点）</option>
+                <option value="star">STAR（行为/项目经历）</option>
+                <option value="technical">技术深挖（原理 + 权衡）</option>
+              </select>
+            </label>
+            <p class="field-help">模板同时作用于语音问答和截图答题；自动模式会在行为题、技术题和普通题之间选择合适结构。</p>
+            <label class="row"><span>自动作答</span><input id="llmAuto" type="checkbox" /></label>
+            <label class="row"><span>只回答面试官问题</span><input id="llmOnlyQuestions" type="checkbox" /></label>
+            <label class="row"><span>短时相似问题去重（30秒）</span><input id="llmDedup" type="checkbox" /></label>
+            <p class="field-help">开启后，闲聊、确认语和候选人自述仍会显示在转写区，但不会自动调用 LLM；30 秒内相似提问或串音回声自动跳过，保留手动“作答”入口。</p>
+            <label>系统提示词<textarea id="llmPrompt" rows="4"></textarea></label>
+          </fieldset>
+
+          <fieldset data-settings-tab="models">
+            <legend>候选人画像与 JD 预设</legend>
+            <div class="inline-row profile-bar">
+              <select id="candidatePresetSelect"></select>
+              <button class="link" id="btnAddCandidatePreset" type="button">新建</button>
+              <button class="link danger" id="btnDeleteCandidatePreset" type="button">删除</button>
+            </div>
+            <label>预设名称<input id="candidatePresetName" placeholder="例如：后端开发 / Go + Redis" /></label>
+            <label>目标岗位 / 方向<input id="candidatePresetRole" placeholder="例如：后端开发工程师" /></label>
+            <label>个人简历 / 核心项目与技术栈<textarea id="candidateResume" rows="4" placeholder="粘贴你的真实项目经历、核心技术栈与量化成果；留空则不注入"></textarea></label>
+            <label>目标岗位要求 / JD<textarea id="candidateJd" rows="3" placeholder="粘贴目标岗位职责与要求，使答案贴合岗位侧重点"></textarea></label>
+            <label>热词 / 上下文提示（随这套画像保存）<input id="candidateAsrPrompt" placeholder="专有名词、技术栈术语、项目名；留空则不传给语音识别" /></label>
+            <div class="inline-row wrap-row">
+              <button class="link on" id="btnGenHotwords" type="button">用 LLM 从画像生成</button>
+              <span class="hint" id="hotwordsHint">会把当前画像的简历 / JD 摘要发给你配置的 LLM；结果可以再改，保存设置后生效。</span>
+            </div>
+            <label class="row"><span>当前启用该预设</span><input id="candidateUsePreset" type="checkbox" /></label>
+            <p class="field-help">启用后，语音回答与截图答题都会参考上述简历与 JD，避免泛泛而谈；请勿在此处填写 API Key。</p>
+          </fieldset>
+
+          <fieldset data-settings-tab="models" data-models-page="1">
+            <legend>服务状态与配置档</legend>
+            <div class="service-status-grid">
+              <div class="service-status-row"><span>LLM</span><span class="health unknown" id="llmHealth">未检查</span></div>
+              <div class="service-status-row"><span>ASR</span><span class="health unknown" id="asrHealth">未检查</span></div>
+            </div>
+            <div class="inline-row wrap-row">
+              <button class="link" id="btnCheckServices" type="button">检查端口</button>
+              <button class="link on" id="btnVerifyServices" type="button">验证接口</button>
+              <button class="link" id="btnEnsureAsr" type="button">启动本地 ASR</button>
+              <button class="link" id="btnLocalPreset" type="button">本机服务预设</button>
+            </div>
+            <p class="service-action-state" id="serviceActionState" role="status" aria-live="polite" hidden></p>
+            <p class="field-help" id="serviceHint">应用启动时会检查本地 ASR 和 LLM 端口；点击“验证接口”会实际检查 /v1/models、鉴权与健康端点。</p>
+            <div class="profile-box">
+              <label>服务配置档（多套切换）</label>
+              <div class="inline-row profile-bar">
+                <select id="serviceProfileSelect">
+                  <option value="">未选择配置档</option>
+                </select>
+                <button class="link on" id="btnApplyServiceProfile" type="button">切换应用</button>
+                <button class="link danger" id="btnDeleteServiceProfile" type="button">删除</button>
+              </div>
+              <div class="inline-row profile-bar">
+                <input id="serviceProfileName" placeholder="配置档名称，如：本机代理 / 云端 API" />
+                <button class="pill small-pill" id="btnSaveServiceProfile" type="button">存为配置档</button>
+              </div>
+              <p class="field-help">每套配置档单独保存 LLM、ASR、视觉服务与各自加密绑定的 API Key；点击“切换应用”立即恢复。</p>
+            </div>
+          </fieldset>
+
+          <fieldset data-settings-tab="models-conn" data-models-section="vector">
+            <legend>向量连接（Embedding）</legend>
+            <p class="field-help">关闭语义向量后，RAG 只用本地 BM25 词法检索，不调用任何向量模型。</p>
+            <label class="row"><span>启用语义向量 Embedding（兼容 Ollama / OpenAI / 百炼）</span><input id="knowledgeEmbeddingEnabled" type="checkbox" /></label>
+            <label>向量服务 Base URL<input id="knowledgeEmbeddingBaseUrl" placeholder="http://127.0.0.1:11434/v1" /></label>
+            <label>向量模型<input id="knowledgeEmbeddingModel" placeholder="bge-m3" /></label>
+            <label>向量服务 API Key（本机 Ollama 留空）<input id="knowledgeEmbeddingApiKey" type="password" placeholder="留空保持已保存的 Key；本机 Ollama 无需填写；也可填环境变量名" autocomplete="off" /></label>
+            <div class="inline-row wrap-row">
+              <button class="link" id="btnClearEmbeddingKey" type="button">清除已保存 Key</button>
+              </div>
+            <label class="row"><span>与 LLM 同源时沿用 LLM API Key</span><input id="knowledgeEmbeddingReuseLlmKey" type="checkbox" /></label>
+            <div class="inline-row wrap-row">
+              <button class="pill small-pill" id="btnEmbeddingOllamaPreset" type="button">填入 Ollama (bge-m3)</button>
+              <button class="link on" id="btnTestEmbedding" type="button">测试向量模型</button>
+            </div>
+            <p class="field-help" id="embeddingTestHint">默认对接本机 Ollama（127.0.0.1:11434，模型 bge-m3）；若向量接口超时或未启动，提问时自动无缝降级为纯本地 BM25，不阻塞出答案。</p>
+          </fieldset>
+
+          <fieldset data-settings-tab="knowledge" data-bank-section="1">
+            <legend class="bank-legend">高频题库管理</legend>
+            <div class="bank-row-head" data-bank-row-toggle="qa" role="button" tabindex="0" aria-expanded="true" aria-controls="bankBodyQa">
+              <span class="bank-chevron" aria-hidden="true"></span>
+              <span class="bank-row-titles">
+                <span class="bank-row-title">高频题库管理</span>
+                <span class="bank-row-sub">你写好的标准答案：问法足够相似就直接输出，不等模型</span>
+              </span>
+              <span class="bank-row-summary" id="bankSummaryQa"></span>
+              <span class="bank-row-tools">
+                <label class="bank-switch" title="停用后面试时不使用题库，题目与导入功能仍然保留"><input type="checkbox" id="bankQaEnabled" /><span>启用</span></label>
+                <button class="pill small-pill" type="button" data-bank-settings="qa" aria-expanded="false" aria-controls="bankSettingsQa">设置</button>
+              </span>
+            </div>
+            <div class="bank-row-body" id="bankBodyQa">
+            <p class="bank-off-note" id="bankOffNoteQa" hidden>已停用：面试时不会用到题库。题目与导入 / 添加功能都保留，恢复启用后立即重新参与。</p>
+            <div class="bank-settings" id="bankSettingsQa" hidden>
+              <label class="row"><span>高频题库命中直接作答（跳过 LLM）</span><input id="knowledgeQaDirect" type="checkbox" /></label>
+              <label>题库相似度阈值（0.40 - 1.00）<input id="knowledgeQaSimilarity" type="number" min="0.4" max="1" step="0.02" /></label>
+              <p class="hint">调低：更多问题直接命中题库答案（更快，但可能把相似题答成题库答案）；调高：只有几乎一字不差才直出，其余交给离线文档与模型。</p>
+              <p class="hint" id="bankQaSettingsHint"></p>
+              <div class="inline-row wrap-row">
+                <button class="link" type="button" data-bank-settings-close="qa">完成</button>
+              </div>
+            </div>
+            <p class="bank-what" data-note-id="bank-what-qa"><strong>高频题库 = 你写好的标准答案。</strong>面试官问的问题和题库里的题干足够相似（默认 72% 以上）时，直接把你写的答案作为回答输出，不等模型；没到阈值时题库不参与，改走离线文档和模型。关掉「高频题库命中直接作答」后，答案只作为参考交给模型组织。适合自我介绍、离职原因、项目亮点这类要一字不差的问题。</p>
+            <div class="inline-row wrap-row qa-actions">
+              <button class="pill small-pill" id="btnQaToggleImport" type="button" aria-expanded="false" aria-controls="qaPanelImport">导入题库</button>
+              <button class="pill small-pill" id="btnQaToggleAdd" type="button" aria-expanded="false" aria-controls="qaPanelAdd">添加题目</button>
+              <button class="link" id="btnExportQaFile" type="button">导出全部</button>
+              <button class="link danger" id="btnClearQaItems" type="button">清空题库</button>
+            </div>
+            <p class="hint">题目按岗位预设生效：未绑定岗位的题目在所有预设下都能命中。</p>
+
+            <div class="qa-panel" id="qaPanelImport" hidden>
+              <div class="inline-row wrap-row">
+                <select id="qaImportPositionSelect" title="可选：导入的题目绑定岗位预设">
+                  <option value="">全部岗位通用</option>
+                </select>
+                <button class="pill small-pill" id="btnImportQaFile" type="button">选择文件并导入</button>
+                <button class="link" type="button" data-qa-panel-close="import">收起</button>
+              </div>
+              <p class="hint">支持 JSON / Markdown / TXT / DOCX（不超过 8MB）。</p>
+            </div>
+
+            <div class="qa-panel" id="qaPanelAdd" hidden>
+              <div class="inline-row profile-bar">
+                <input id="qaQuestionInput" placeholder="高频题目或关键问法（支持中英文）" />
+                <select id="qaPositionSelect" title="可选：仅在对应岗位预设生效">
+                  <option value="">全部岗位通用</option>
+                </select>
+              </div>
+              <label>预设答案<textarea id="qaAnswerInput" rows="3" placeholder="输入可直接照读的答案要点，支持 Markdown；添加相同题目会自动覆盖更新"></textarea></label>
+              <div class="inline-row wrap-row">
+                <button class="pill small-pill" id="btnAddQaItem" type="button">添加到题库</button>
+                <button class="link" type="button" data-qa-panel-close="add">收起</button>
+                <span class="hint">相同题目会自动覆盖更新。</span>
+              </div>
+            </div>
+
+            <input id="qaSearchInput" type="search" placeholder="搜索题库题目或答案关键词" />
+            <div class="qa-batch-bar" id="qaBatchBar">
+              <label class="qa-batch-all"><input type="checkbox" id="qaSelectAll" /> 全选</label>
+              <span class="hint" id="qaBatchCount">未选择题目</span>
+              <button class="link danger" id="btnDeleteSelectedQa" type="button" disabled>删除所选</button>
+              <button class="link" id="btnClearQaSelection" type="button" disabled>取消选择</button>
+            </div>
+            <div class="knowledge-list" id="qaItemList">
+              <p class="empty">暂无题库条目</p>
+            </div>
+            </div>
+          </fieldset>
+
+          <fieldset data-settings-tab="knowledge" data-bank-section="1">
+            <legend class="bank-legend">离线简历 / 面经文档（RAG）</legend>
+            <div class="bank-row-head" data-bank-row-toggle="rag" role="button" tabindex="0" aria-expanded="false" aria-controls="bankBodyRag">
+              <span class="bank-chevron" aria-hidden="true"></span>
+              <span class="bank-row-titles">
+                <span class="bank-row-title">离线简历 / 面经文档</span>
+                <span class="bank-row-sub">给模型看的参考材料：切块建索引，按意思检索后交给模型组织回答</span>
+              </span>
+              <span class="bank-row-summary" id="bankSummaryRag"></span>
+              <span class="bank-row-tools">
+                <label class="bank-switch" title="停用后面试时不检索文档，文档与导入功能仍然保留"><input type="checkbox" id="bankRagEnabled" /><span>启用</span></label>
+                <button class="pill small-pill" type="button" data-bank-settings="rag" aria-expanded="false" aria-controls="bankSettingsRag">设置</button>
+              </span>
+            </div>
+            <div class="bank-row-body" id="bankBodyRag">
+            <p class="bank-off-note" id="bankOffNoteRag" hidden>已停用：面试时不会检索这些文档。文档与导入功能都保留，向量索引也照常维护，恢复启用后立即生效。</p>
+            <div class="bank-settings" id="bankSettingsRag" hidden>
+              <label>检索模式
+                <select id="knowledgeRagMode">
+                  <option value="hybrid">混合检索（BM25 词法 + 语义向量 RRF 融合，推荐）</option>
+                  <option value="lexical">仅本地词法 BM25（零外部依赖）</option>
+                </select>
+              </label>
+              <div class="inline-row profile-bar">
+                <label class="compact-field">RAG Top-K<input id="knowledgeRagTopK" type="number" min="1" max="8" step="1" /></label>
+                <label class="compact-field">RAG 字数上限<input id="knowledgeRagMaxChars" type="number" min="300" max="4000" step="100" /></label>
+                <label class="compact-field">向量超时(ms)<input id="knowledgeEmbeddingTimeoutMs" type="number" min="150" max="10000" step="50" /></label>
+              </div>
+              <p class="hint">低于相关度阈值的片段不会交给模型；Top-K 决定最多参考几段，字数上限决定拼进上下文的长度。</p>
+              <div class="inline-row wrap-row">
+                <button class="link on" id="btnReindexRag" type="button">重建向量索引</button>
+                <button class="link" type="button" data-bank-settings-close="rag">完成</button>
+              </div>
+            </div>
+            <p class="bank-what" data-note-id="bank-what-rag"><strong>离线文档 = 给模型看的参考材料。</strong>简历 / 面经 / JD 整篇导入后切块建索引，面试时按意思检索最相关的几段，交给模型组织成回答。适合资料多、需要细节支撑的问题。</p>
+            <div class="inline-row wrap-row qa-actions">
+              <button class="pill small-pill" id="btnRagToggleImport" type="button" aria-expanded="false" aria-controls="ragPanelImport">导入文档</button>
+            </div>
+            <p class="hint">简历 / 面经 / JD 都可以放进这里：粘贴正文或导入 DOCX / MD / TXT / JSON，面试时按岗位预设参与检索。</p>
+
+            <div class="qa-panel" id="ragPanelImport" hidden>
+              <div class="inline-row profile-bar">
+                <input id="ragDocTitleInput" placeholder="文档标题（如：项目复盘 / Go八股笔记）" />
+                <select id="ragDocCategorySelect" title="文档分类">
+                  <option value="notes">面经/八股</option>
+                  <option value="resume">简历/项目</option>
+                  <option value="jd">岗位JD</option>
+                  <option value="other">其他资料</option>
+                </select>
+                <select id="ragDocPositionSelect" title="可选：绑定岗位预设">
+                  <option value="">全部岗位通用</option>
+                </select>
+              </div>
+              <label>文档正文（按标题与段落自动切分索引）<textarea id="ragDocContentInput" rows="4" placeholder="粘贴 Markdown / 纯文本内容，点击下方“添加并索引”后立即可检索"></textarea></label>
+              <div class="inline-row wrap-row">
+                <button class="pill small-pill" id="btnAddRagDoc" type="button">添加并索引</button>
+                <button class="link on" id="btnImportRagFile" type="button">导入 DOCX / MD / TXT / JSON</button>
+                <button class="link danger" id="btnClearRagDocs" type="button">清空文档</button>
+                <button class="link" type="button" data-rag-panel-close="import">收起</button>
+              </div>
+              <div class="inline-row profile-bar">
+                <input id="ragTestQueryInput" placeholder="输入问题测试离线检索效果，例如：Redis 持久化" />
+                <button class="pill small-pill" id="btnTestRag" type="button">测试检索</button>
+              </div>
+              <div class="rag-test-output" id="ragTestOutput" hidden></div>
+            </div>
+
+            <div class="knowledge-list" id="ragDocList">
+              <p class="empty">暂无离线参考文档</p>
+            </div>
+            <p class="hint" id="knowledgeStatsHint"></p>
+            </div>
+          </fieldset>
+
+          <fieldset data-settings-tab="models-conn" data-models-section="asr">
+            <legend>语音识别 ASR 连接</legend>
+            <label>转写协议
+              <select id="asrProtocol">
+                <option value="auto">自动识别（推荐）</option>
+                <option value="whisper-http">Whisper HTTP（分段上传）</option>
+                <option value="dashscope-realtime">阿里云百炼实时（Qwen3-ASR Realtime）</option>
+              </select>
+            </label>
+            <div class="inline-row wrap-row">
+              <button class="pill small-pill" id="btnAsrDashscopePreset" type="button">填入百炼实时默认</button>
+              <button class="pill small-pill" id="btnAsrLocalPreset" type="button">切回本机 Whisper</button>
+            </div>
+            <p class="asr-protocol-banner" id="asrProtocolHint"></p>
+            <label>接口地址<input id="asrUrl" placeholder="Whisper HTTP 地址，或百炼 Base URL / wss://..." /></label>
+            <label>API Key<input id="asrApiKey" type="password" placeholder="留空保持已保存的 Key；也可填环境变量名，如 DASHSCOPE_API_KEY" autocomplete="off" /></label>
+            <div class="inline-row">
+              <button class="link" id="btnClearAsrKey" type="button">清除已保存 Key</button>
+              </div>
+            <label>模型<input id="asrModel" /></label>
+            <label>语言<input id="asrLanguage" /></label>
+          </fieldset>
+
+          <fieldset data-settings-tab="audio">
+            <legend>语音转写行为</legend>
+            <label class="row"><span>短句自动粘合（800ms 窗口）</span><input id="asrMergeShort" type="checkbox" /></label>
+            <label class="row"><span>过滤 Whisper 幻觉</span><input id="asrHallucinationFilter" type="checkbox" /></label>
+            <label class="row"><span>启动时自动启动本地 ASR</span><input id="asrAutoStartLocal" type="checkbox" /></label>
+            <label class="row"><span>退出时停止本应用启动的 ASR</span><input id="asrAutoStopLocal" type="checkbox" /></label>
+            <p class="field-help">“自动识别”会在配置了 qwen3-asr-flash-realtime 或 wss:// 地址时启用流式实时识别；兼容地址（/compatible-mode/v1）可自动推导实时端点。同时过滤已知幻觉、重复乱码和低能量空段。</p>
+          </fieldset>
+
+          <fieldset data-settings-tab="audio">
+            <legend>音频输入</legend>
+            <label>输入源
+              <select id="audioSource">
+                <option value="loopback">系统声音（回环）</option>
+                <option value="microphone">麦克风</option>
+                <option value="mixed">系统声音 + 麦克风</option>
+              </select>
+            </label>
+            <label id="audioInterviewerRow">面试官通道（混合模式自动作答）
+              <select id="audioInterviewerSource">
+                <option value="loopback">系统声音（面试官）</option>
+                <option value="microphone">麦克风（面试官）</option>
+              </select>
+            </label>
+            <label id="audioTriggerRow">面试官发言触发方式
+              <select id="audioTriggerMode">
+                <option value="toggle">按一下开关（命中问题即自动结束）</option>
+                <option value="hold">按住说话（松开即结束）</option>
+              </select>
+            </label>
+            <label id="audioCooldownRow">作答后冷却（毫秒）<input id="audioAnswerCooldown" type="number" min="0" max="60000" step="100" /></label>
+            <label id="audioAutoExitRow">静音自动结束（毫秒，0=关闭）<input id="audioManualAutoExit" type="number" min="0" max="600000" step="500" /></label>
+            <p class="field-help" id="audioManualHelp">“同房间手动门控”用于面试官和你在同一个房间、共用一个麦克风或共用一个系统输出的场景：只有你按下“面试官发言”窗口期间的声音才会被当作问题作答；命中问题开始作答时会自动结束窗口并进入冷却，避免把你念答案的声音又当成新问题。</p>
+            <label>麦克风设备
+              <select id="audioDevice">
+                <option value="">系统默认</option>
+              </select>
+            </label>
+            <div class="inline-row">
+              <button class="link" id="btnRefreshAudioDevices" type="button">刷新设备</button>
+              <span class="hint" id="audioDeviceHint">系统声音使用 Windows 默认播放设备</span>
+            </div>
+            <label class="row"><span>实时部分转写</span><input id="audioPartial" type="checkbox" /></label>
+            <label>实时更新间隔（毫秒）<input id="audioPartialInterval" type="number" min="400" max="3000" step="100" /></label>
+            <label class="row"><span>回声消除 / 混合模式抑制</span><input id="audioEcho" type="checkbox" /></label>
+            <label>VAD 阈值<input id="vadThreshold" type="number" min="0.001" max="0.2" step="0.001" /></label>
+            <p class="field-help">说话时按间隔发送最近约 4 秒音频做临时转写；静音后仍会发送完整最终段。混合模式会关闭本地监听，并用浏览器回声消除和系统声优先门控抑制麦克风回授。</p>
+          </fieldset>
+
+          <fieldset data-settings-tab="capture">
+            <legend>截图范围</legend>
+            <label>默认范围
+              <select id="captureScope">
+                <option value="region">局部选择（可在任意屏幕拖拽）</option>
+                <option value="display">当前屏幕全屏</option>
+              </select>
+            </label>
+            <label id="captureDisplayRow">全屏目标
+              <select id="captureDisplay">
+                <option value="cursor">鼠标所在屏幕</option>
+                <option value="primary">主屏幕</option>
+              </select>
+            </label>
+            <label class="row"><span>记住上次选区</span><input id="captureRememberRegion" type="checkbox" /></label>
+            <div class="inline-row">
+              <button class="link" id="btnClearRegions" type="button">清除选区记忆</button>
+              <span class="hint" id="regionMemoryHint"></span>
+            </div>
+            <p class="field-help">局部模式会为每块显示器显示选区层；开启记忆后，下次截图会自动恢复该屏幕上次的选区，可直接确认或重新拖拽。</p>
+            <label class="row"><span>将截图保存到本地</span><input id="captureSaveScreenshots" type="checkbox" /></label>
+            <p class="field-help">关闭后，“截屏答题”只在应用数据目录的 analysis-tmp 中使用临时文件，识别完成即删除；选择“仅保存”时仍会保存。历史只记录 OCR 文本，不保留临时截图路径。</p>
+            <label class="row"><span>上传答题截图</span><input id="captureUploadAnswerScreenshots" type="checkbox" /></label>
+            <p class="field-help">默认关闭。开启后，“识别并答题”的裁剪截图会在识别前发送到“截屏上传”中配置的服务；即使关闭本地保存也会上传。关闭时不影响“仅保存”动作按上传配置执行。</p>
+          </fieldset>
+
+          <fieldset data-settings-tab="models-conn" data-models-section="vision">
+            <legend>视觉模型连接</legend>
+            <label>识别方式
+              <select id="visionMode">
+                <option value="ocr">本地 OCR + 文本模型</option>
+                <option value="vision">视觉模型直读截图</option>
+              </select>
+            </label>
+            <label>视觉模型 Base URL<input id="visionBaseUrl" placeholder="留空沿用 LLM Base URL" /></label>
+            <label>视觉模型 API Key<input id="visionApiKey" type="password" placeholder="留空保持已保存的 Key；也可填环境变量名" autocomplete="off" /></label>
+            <div class="inline-row">
+              <button class="link" id="btnClearVisionKey" type="button">清除已保存 Key</button>
+              </div>
+            <label class="row"><span>视觉服务沿用 LLM API Key（仅同源）</span><input id="visionReuseLlmKey" type="checkbox" /></label>
+            <label>视觉模型<input id="visionModel" placeholder="例如 qwen2.5-vl / gpt-4o；OCR 模式可留空" /></label>
+          </fieldset>
+
+          <fieldset data-settings-tab="capture">
+            <legend>截图答题行为</legend>
+            <label>OCR 语言<input id="visionLanguage" placeholder="zh-Hans-CN" /></label>
+            <label class="row"><span>截图题目闸门</span><input id="visionQuestionGate" type="checkbox" /></label>
+            <p class="field-help">开启后先用本地 OCR 判断画面是否像题目；设置页、聊天列表等普通界面会跳过 LLM。视觉模型模式也会先做一次 OCR 预检，识别不到文字时仍允许继续。</p>
+          </fieldset>
+
+          <fieldset data-settings-tab="capture">
+            <legend>截屏上传</legend>
+            <label>模式
+              <select id="uploadMode">
+                <option value="local">仅本地保存</option>
+                <option value="http">HTTP 上传</option>
+              </select>
+            </label>
+            <label>上传地址<input id="uploadUrl" placeholder="https://example.com/upload" /></label>
+            <label>请求方式
+              <select id="uploadMethod">
+                <option value="PUT">PUT（原始二进制）</option>
+                <option value="POST">POST（multipart）</option>
+              </select>
+            </label>
+          </fieldset>
+
+          <fieldset data-settings-tab="data">
+            <legend>历史记录</legend>
+            <label class="row"><span>保存问答历史</span><input id="historyEnabled" type="checkbox" /></label>
+            <div class="inline-row">
+              <button class="link" id="btnClearHistorySettings" type="button">清空历史记录</button>
+              <span class="hint">保存在应用数据目录的 history.json</span>
+            </div>
+            <p class="field-help">语音、手动提问和截图答题完成后会保存问题与答案，便于回看；关闭后不再新增记录，已有记录仍可查看。</p>
+          </fieldset>
+
+          <fieldset data-settings-tab="data">
+            <legend>面试录音与转写</legend>
+            <label class="row"><span>自动清理旧录音</span><input id="recordingAutoPrune" type="checkbox" /></label>
+            <div id="recordingPruneOptions">
+              <label>最多保留场次数<input id="recordingKeepSessions" type="number" min="1" max="50" step="1" /></label>
+              <label>保留天数（0 = 不按天数）<input id="recordingRetentionDays" type="number" min="0" max="3650" step="1" /></label>
+            </div>
+            <div class="inline-row">
+              <button class="link" id="btnOpenRecordings" type="button">打开录音目录</button>
+              <button class="link" id="btnOpenTranscripts" type="button">打开转写目录</button>
+              <button class="link danger" id="btnClearRecordings" type="button">清空全部录音</button>
+              <span class="hint" id="recordingHint"></span>
+            </div>
+            <p class="field-help"><strong>自动清理默认关闭</strong>：开启后才会按上面的场次数 / 天数删除旧录音与转写；关闭时录音一直保留，只在你手动删除时清理（「场次记录 → 录音与转写 → 删除」，或这里的「清空全部录音」）。录音约 115 MB/小时/路，长期保留请留意磁盘占用。</p>
+            <p class="field-help">开启后每次开始收音即新建一组文件：每路音源一个 WAV（系统声 / 麦克风）。整场转写改为按需触发：在「场次记录」里选好转写模型后点某一行的「转写」，静音段会自动跳过。</p>
+            <p class="field-help">是否录音由主页的「保存面试录音」开关控制（默认关闭）：打开才会录音并保存文件，关掉则完全不写文件。录制他人语音可能需要事先告知对方并取得同意，请自行确认合规要求。</p>
+          </fieldset>
+
+          <fieldset data-settings-tab="data">
+            <legend>网络与凭据</legend>
+            <label class="row"><span>仅允许本机回环地址</span><input id="networkLocalOnly" type="checkbox" /></label>
+            <p class="field-help">开启后 ASR、LLM、视觉服务和截屏上传只能使用 127.0.0.1、localhost 或 ::1；外发地址必须使用 HTTPS。回环代理是否继续向外部转发，需要在本机代理侧自行核实。</p>
+            <p class="field-help" id="networkHint"></p>
+          </fieldset>
+
+          <fieldset data-settings-tab="data">
+            <legend>截图与日志留存</legend>
+            <label>截图保留天数<input id="storageScreenshotDays" type="number" min="0" max="3650" step="1" /></label>
+            <label>最多保留截图数<input id="storageMaxScreenshots" type="number" min="1" max="10000" step="1" /></label>
+            <label>日志保留天数<input id="storageLogDays" type="number" min="0" max="3650" step="1" /></label>
+            <div class="inline-row">
+              <button class="link" id="btnCleanupScreenshots" type="button">清理过期/超限截图</button>
+              <button class="link" id="btnCleanupLogs" type="button">清理过期日志</button>
+              <span class="hint" id="storageHint"></span>
+            </div>
+            <p class="field-help">按上方保留天数和数量上限清理应用数据目录下符合命名规则的过期/超限文件；清空问答历史不会删除截图，删除截图后历史里的失效路径会被标记。</p>
+          </fieldset>
+
+          <fieldset data-settings-tab="system">
+            <legend>窗口</legend>
+            <label>透明度 <span id="opacityValue">0.96</span>
+              <input id="opacityRange" type="range" min="0.3" max="1" step="0.02" />
+            </label>
+            <label>答案字号 <span id="fontSizeValue">14px</span>
+              <input id="fontSizeRange" type="range" min="12" max="22" step="1" />
+            </label>
+            <label>主题
+              <select id="themeSelect">
+                <option value="auto">跟随系统</option>
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select>
+            </label>
+            <label class="row"><span>窗口变窄时自动进入极简窗口</span><input id="minimalAuto" type="checkbox" /></label>
+            <p class="field-help">窗口宽度低于 340px 时自动只保留「面试官提问」「答案」与收音按钮；标题栏的「极简」按钮可随时手动切换，手动选择优先。关掉这个开关后只按手动选择生效；重新打开即恢复自动。</p>
+            <p class="field-help">深色主题只换配色，不改变布局；「跟随系统」会随 Windows 的深色模式自动切换。</p>
+          </fieldset>
+
+          <fieldset data-settings-tab="system">
+            <legend>全局快捷键</legend>
+            <p class="field-help">点击右侧“录制”后直接按组合键（或按住 Ctrl/Alt 直接按键），支持 Esc 取消、Backspace 清空；保存后立即生效。</p>
+            <div class="shortcut-grid">
+              <label class="shortcut-row"><span>显示 / 隐藏</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="toggleWindow" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+              <label class="shortcut-row"><span>截屏答题</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="screenshot" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+              <label class="shortcut-row"><span>鼠标穿透</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="toggleClickThrough" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+              <label class="shortcut-row"><span>窗口置顶</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="toggleAlwaysOnTop" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+              <label class="shortcut-row"><span>防截屏</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="toggleProtection" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+              <label class="shortcut-row"><span>开始 / 停止收音</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="toggleAudio" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+              <label class="shortcut-row"><span>面试官发言开关（同房间门控）</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="toggleInterviewer" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+              <label class="shortcut-row"><span>提高透明度</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="opacityUp" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+              <label class="shortcut-row"><span>降低透明度</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="opacityDown" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+              <label class="shortcut-row"><span>清空上下文</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="clearContext" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+              <label class="shortcut-row"><span>重答上一题</span><div class="shortcut-control"><input class="shortcut-input" data-shortcut-key="reaskLast" spellcheck="false" autocomplete="off" /><button class="link shortcut-record" type="button">录制</button><button class="link shortcut-clear" type="button" title="清空禁用">清空</button></div></label>
+            </div>
+          </fieldset>
+        </div>
+        <p class="form-error" id="settingsError" hidden></p>
+        <footer>
+          <div class="inline-actions">
+            <button class="link" id="btnOpenFolder" type="button">打开配置目录</button>
+            <button class="link" id="btnImportConfig" type="button">导入配置</button>
+            <button class="link" id="btnExportConfig" type="button">导出脱敏配置</button>
+          </div>
+          <button class="primary" id="btnSaveSettings">保存</button>
+        </footer>
+      </div>
+    </div>
+
+    <div class="modal" id="visionModal" hidden>
+      <div class="modal-card vision-card">
+        <header>
+          <h2>截图识别依据</h2>
+          <button class="icon modal-close" id="btnCloseVision" type="button" title="关闭" aria-label="关闭截图识别依据">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </header>
+        <div class="modal-body">
+          <img class="vision-preview" id="visionPreview" alt="截图预览" />
+          <p class="vision-meta" id="visionMeta"></p>
+          <textarea class="ocr-text ocr-editor" id="visionText" rows="8" placeholder="可在此微调识别文字后重新作答"></textarea>
+        </div>
+        <footer>
+          <span class="vision-path" id="visionPath"></span>
+          <div class="modal-actions">
+            <button class="link" id="btnVisionReask" type="button">按文本重新作答</button>
+            <button class="primary" id="btnCloseVisionFoot" type="button">关闭</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <div class="modal" id="historyModal" hidden>
+      <div class="modal-card history-card">
+        <header>
+          <h2>历史记录</h2>
+          <button class="icon modal-close" id="btnCloseHistory" type="button" title="关闭" aria-label="关闭历史记录">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </header>
+        <div class="modal-body">
+          <div class="history-session-bar">
+            <select id="historySessionFilter" title="按面试场次筛选或归档查看">
+              <option value="all">全部面试场次</option>
+            </select>
+            <div class="inline-actions">
+              <input id="historySessionTitleInput" type="text" placeholder="输入场次名称后回车保存" maxlength="120" hidden />
+              <button class="link" id="btnNewSession" type="button" title="归档当前场次并开启新面试">+ 新建场次</button>
+              <button class="link" id="btnRenameSession" type="button" title="重命名当前或选中场次">改名</button>
+              <button class="link" id="btnSwitchSession" type="button" hidden title="恢复该场次的近期上下文继续作答">切回续面</button>
+            </div>
+          </div>
+          <div class="history-observer-card" id="historyObserverCard">
+            <div class="history-observer-head">
+              <span class="history-observer-title" id="historySessionSummary">当前场次准备就绪</span>
+              <button class="link" id="btnResetTelemetry" type="button" title="清零当前场次阶段耗时与丢弃计数">重置观测</button>
+            </div>
+            <div class="history-observer-metrics" id="historyTelemetryStats"></div>
+          </div>
+          <section class="history-recordings">
+            <div class="history-recordings-head">
+              <span class="history-observer-title">面试录音与转写</span>
+              <div class="inline-actions">
+                <select id="recordingEngineSelect" title="选择转写模型（本地 Whisper 或百炼）"></select>
+                <button class="link" id="btnRefreshRecordings" type="button">刷新</button>
+                <button class="link" id="btnOpenRecordingsHistory" type="button">打开录音目录</button>
+                <button class="link" id="btnOpenTranscriptsHistory" type="button">打开转写目录</button>
+              </div>
+            </div>
+            <p class="hint" id="recordingProgress" hidden></p>
+            <div class="history-recordings-list" id="recordingList"><p class="empty">暂无录音</p></div>
+            <p class="field-help">转写按需触发：先在上方选择模型（当前 ASR 配置或已保存的服务配置档），再点某一行的「转写」；静音段自动跳过，只会计费被转写的音频。</p>
+          </section>
+          <div class="history-filters">
+            <input id="historySearch" type="search" placeholder="搜索问题或答案关键词" />
+            <select id="historySourceFilter" title="按来源筛选">
+              <option value="all">全部来源</option>
+              <option value="voice">语音</option>
+              <option value="manual">手动</option>
+              <option value="screenshot">截图</option>
+              <option value="tray">托盘</option>
+            </select>
+            <select id="historyStatusFilter" title="按状态筛选">
+              <option value="all">全部状态</option>
+              <option value="ok">已回答</option>
+              <option value="skipped">未识别题目</option>
+            </select>
+            <button class="link" id="btnHistoryStarFilter" type="button" title="仅查看收藏">☆ 收藏</button>
+          </div>
+          <div class="history-toolbar">
+            <span class="hint" id="historyCount">暂无记录</span>
+            <div class="inline-actions">
+              <button class="link" id="btnExportHistory" type="button">导出 Markdown</button>
+              <button class="link" id="btnClearHistory" type="button">清空历史</button>
+            </div>
+          </div>
+          <div class="history-list" id="historyList">
+            <p class="empty">暂无历史记录</p>
+          </div>
+          <section class="history-detail" id="historyDetail" hidden>
+            <div class="history-detail-head">
+              <div class="history-detail-meta" id="historyDetailMeta"></div>
+              <div class="history-detail-actions">
+                <button class="pill small-pill" id="btnLoadHistoryContext" type="button">载入主面板继续追问</button>
+                <button class="link" id="btnCopyHistoryMd" type="button">复制</button>
+                <button class="link danger" id="btnDeleteHistoryItem" type="button">删除</button>
+              </div>
+            </div>
+            <div class="history-metrics" id="historyMetrics" hidden></div>
+            <div class="history-citations" id="historyCitations" hidden></div>
+            <div class="history-file" id="historyFile" hidden></div>
+            <div class="history-label">问题</div>
+            <pre class="history-question" id="historyQuestion"></pre>
+            <div class="history-label">答案</div>
+            <pre class="history-answer" id="historyAnswer"></pre>
+          </section>
+        </div>
+        <footer>
+          <span class="vision-path" id="historyPath"></span>
+          <button class="primary" id="btnCloseHistoryFoot">关闭</button>
+        </footer>
+      </div>
+    </div>
+
+    <div class="modal" id="confirmModal" hidden>
+      <div
+        class="modal-card confirm-card"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirmTitle"
+        aria-describedby="confirmMessage"
+      >
+        <header><h2 id="confirmTitle">确认</h2></header>
+        <div class="modal-body"><p class="confirm-message" id="confirmMessage"></p></div>
+        <footer>
+          <span></span>
+          <div class="modal-actions">
+            <button class="link" id="btnConfirmCancel" type="button">取消</button>
+            <button class="primary" id="btnConfirmOk" type="button">确定</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <!-- toast 必须是 body 的直接子节点：.shell 的 backdrop-filter 会建立独立层叠上下文，
+         放在 .shell 里会被设置 / 历史弹窗（兄弟节点 z-index:10）整层盖住 -->
+    <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,357 @@
+.ws-view-home .home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.home-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-input);
+  padding: 14px 16px;
+}
+.home-card h2 {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.home-status {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.home-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+.home-status-label { color: var(--body); }
+.home-pill {
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-pill.good { border-color: color-mix(in srgb, var(--good) 45%, transparent); color: var(--good-ink); }
+.home-pill.warn { border-color: color-mix(in srgb, var(--amber) 55%, transparent); color: var(--warn-ink); }
+.home-pill.bad { border-color: color-mix(in srgb, var(--bad) 45%, transparent); color: var(--bad-ink); }
+
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.home-hint {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.home-result {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  min-height: 16px;
+}
+.home-result.good { color: var(--good-ink); }
+.home-result.bad { color: var(--bad-ink); }
+
+.home-shortcuts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+.home-shortcuts dt { color: var(--body); }
+.home-shortcuts dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.home-shortcuts kbd {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-soft);
+  padding: 1px 6px;
+  font-family: "JetBrains Mono", "Consolas", "Microsoft YaHei UI", monospace;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.home-plus { color: var(--muted-soft); }
+.home-unset { color: var(--muted); }
+
+.home-recent-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.home-recent-list li {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.home-recent-time {
+  flex: 0 0 auto;
+  color: var(--muted-soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.home-recent-text {
+  min-width: 0;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-empty {
+  margin: 0 0 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+/* ── 面试窗口启动卡：三项设置 + 启动按钮，独占一整行 ───────────────────── */
+.home-card-launch { grid-column: 1 / -1; }
+.home-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 12px;
+  margin-bottom: 8px;
+}
+.home-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.home-field-label {
+  font-size: 11.5px;
+  color: var(--body);
+}
+.home-select {
+  width: 100%;
+  min-width: 0;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 12px;
+  padding: 6px 9px;
+  outline: none;
+  cursor: pointer;
+}
+.home-select:focus-visible { border-color: var(--primary); }
+.home-select:disabled { opacity: 0.6; cursor: not-allowed; }
+/* 面试场次：新建时出现的名称输入框 */
+.home-field[hidden] { display: none; }
+.home-input { cursor: text; }
+.home-select option { background: var(--surface-input); color: var(--ink); }
+/* ── 录音保留三项 ─────────────────────────────────────────────────────── */
+.home-keep {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+/* 总开关：关掉时下面三项整体隐藏，只留开关 */
+.home-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.home-switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+.home-switch-track {
+  position: relative;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background 0.15s ease;
+}
+.home-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+.home-switch input:checked + .home-switch-track {
+  background: var(--primary);
+}
+.home-switch input:checked + .home-switch-track::after {
+  transform: translateX(14px);
+}
+.home-switch input:focus-visible + .home-switch-track {
+  outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  outline-offset: 2px;
+}
+.home-switch-text {
+  font-weight: 600;
+}
+.home-keep-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+}
+.home-keep-options[hidden] {
+  display: none;
+}
+.home-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.home-check input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.home-check:focus-within {
+  outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.home-keep .home-hint {
+  flex: 1 1 100%;
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-switch-track,
+  .home-switch-track::after {
+    transition: none;
+  }
+}
+
+
+
+/* ── 收音中关闭悬浮窗的确认框 ───────────────────────────────────────────── */
+.home-confirm {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0;
+  max-width: 380px;
+  background: var(--surface-input);
+  color: var(--ink);
+}
+.home-confirm::backdrop { background: rgba(0, 0, 0, 0.45); }
+.home-confirm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+}
+.home-confirm-card h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.home-confirm-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.home-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ============ 面试前检查 ============ */
+.home-card-check { padding: 12px 14px; grid-column: 1 / -1; }
+.home-check-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.home-check-head h2 { margin: 0; font-size: 14px; }
+.home-check-caret { color: var(--muted); font-size: 12px; width: 12px; }
+.home-check-summary {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.home-check-summary.ok { color: var(--teal-ink); border-color: color-mix(in srgb, var(--teal-ink) 40%, transparent); }
+.home-check-summary.warn { color: #a06a12; border-color: color-mix(in srgb, #a06a12 40%, transparent); }
+.home-check-summary.bad { color: #b3261e; border-color: color-mix(in srgb, #b3261e 40%, transparent); }
+.home-check-body { margin-top: 10px; }
+.home-check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 980px) {
+  .home-check-list { grid-template-columns: minmax(0, 1fr); }
+}
+.home-check-row {
+  display: grid;
+  grid-template-columns: 10px 76px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+.home-check-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted-soft); }
+.home-check-row.ok .home-check-dot { background: var(--teal-ink); }
+.home-check-row.warn .home-check-dot { background: #c08a2e; }
+.home-check-row.bad .home-check-dot { background: #c0392b; }
+.home-check-label { color: var(--ink); font-weight: 600; }
+.home-check-detail { color: var(--muted); }
+.home-check-actions { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
