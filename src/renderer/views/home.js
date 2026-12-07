@@ -48,6 +48,7 @@ export default {
             <ul class="home-check-list" id="homeCheckList"></ul>
             <div class="home-check-actions">
               <button class="ws-btn" type="button" data-home-action="verify" id="homeBtnVerify">一键自检</button>
+              <button class="ws-btn" type="button" id="homeCheckStart" data-check-start="1" hidden>去启动面试窗口</button>
               <span class="home-hint" id="homeCheckHint"></span>
             </div>
           </div>
@@ -96,14 +97,17 @@ export default {
             </div>
           </div>
           <p class="home-hint" id="homeModeHint"></p>
-          <div class="home-actions">
-            <button class="ws-btn primary" type="button" data-home-action="start-interview" id="homeBtnStart">启动面试窗口</button>
-            <button class="ws-btn" type="button" data-home-action="stop-audio" id="homeBtnStop" hidden>停止收音</button>
-            <button class="ws-btn" type="button" data-home-action="close-overlay" id="homeBtnCloseOverlay" disabled title="当前没有打开的悬浮窗">关闭悬浮窗</button>
-            <button class="ws-btn" type="button" data-home-action="start-temp" id="homeBtnTemp" title="本次不保存任何文件，关闭悬浮窗后即无痕">启动临时窗口</button>
-          </div>
         </section>
-      </div>`;
+      </div>
+      <footer class="home-launch-footer" aria-label="面试窗口操作">
+        <p id="homeLaunchSummary" class="home-launch-summary"></p>
+        <div class="home-actions">
+          <button class="ws-btn primary" type="button" data-home-action="start-interview" id="homeBtnStart">启动面试窗口</button>
+          <button class="ws-btn" type="button" data-home-action="stop-audio" id="homeBtnStop" hidden>停止收音</button>
+          <button class="ws-btn" type="button" data-home-action="close-overlay" id="homeBtnCloseOverlay" disabled title="当前没有打开的悬浮窗">关闭悬浮窗</button>
+          <button class="ws-btn" type="button" data-home-action="start-temp" id="homeBtnTemp" title="本次不保存任何文件，关闭悬浮窗后即无痕">启动临时窗口</button>
+        </div>
+      </footer>`;
 
     const startBtn = container.querySelector('#homeBtnStart');
     const stopBtn = container.querySelector('#homeBtnStop');
@@ -130,6 +134,8 @@ export default {
     const checkList = container.querySelector('#homeCheckList');
     const checkHint = container.querySelector('#homeCheckHint');
     const verifyBtn = container.querySelector('#homeBtnVerify');
+    const checkStart = container.querySelector('#homeCheckStart');
+    const launchSummary = container.querySelector('#homeLaunchSummary');
 
     let candidateSignature = '';
     let busy = false;
@@ -256,6 +262,19 @@ export default {
       } catch {
         /* 无痕模式下忽略 */
       }
+    }
+
+    function renderLaunchSummary(state) {
+      const current = currentSessionInfo(state);
+      const choice = sessionChoice || sessionSel?.value || 'current';
+      const sessionText =
+        choice === 'new'
+          ? '新建场次'
+          : choice === 'current'
+            ? `继续「${current.title}」`
+            : '继续历史场次';
+      const answerMode = ANSWER_MODES[normalizeAnswerMode(answerSel.value || state?.config?.llm?.answerMode)];
+      launchSummary.textContent = `${sessionText} · ${answerMode.shortLabel} · 录音${keepEnabledEl.checked ? '开' : '关'}`;
     }
 
     async function loadKnowledgeStats() {
@@ -389,6 +408,7 @@ export default {
         const status = await ctx.api.verifyServices();
         verifyResult = { at: Date.now(), status };
         const ok = Boolean(status?.asr?.ok) && Boolean(status?.llm?.ok);
+        checkStart.hidden = !ok;
         ctx.toast(ok ? '自检通过：语音识别与大模型均可用' : '自检发现问题，详见「面试前检查」');
       } catch (error) {
         ctx.toast(`自检失败：${error.message}`);
@@ -475,6 +495,7 @@ export default {
       } else {
         sessionHint.textContent = '点「启动面试窗口」时切回该场次，并把它最近 20 轮问答恢复进上下文、回放到悬浮窗。';
       }
+      renderLaunchSummary(state);
     }
 
     async function applySessionChoice() {
@@ -578,6 +599,7 @@ export default {
       // 先立刻收起/展开三项，再落盘
       keepOptions.hidden = !keepEnabledEl.checked;
       saveRecordingKeep(keepEnabledEl.checked ? '已开启保存面试录音' : '已关闭保存面试录音：不保存音频文件');
+      renderLaunchSummary(ctx.getState());
     });
     keepLoopback.addEventListener('change', () => saveRecordingKeep());
     keepMicrophone.addEventListener('change', () => saveRecordingKeep());
@@ -590,6 +612,7 @@ export default {
     });
 
     answerSel.addEventListener('change', () => {
+      renderLaunchSummary(ctx.getState());
       const answerMode = normalizeAnswerMode(answerSel.value);
       void savePatch(
         { llm: { answerMode } },
@@ -693,6 +716,14 @@ export default {
       const action = event.target.closest('[data-home-action]')?.dataset.homeAction;
       if (action) {
         void runAction(action).catch((error) => ctx.toast(`操作失败：${error.message}`));
+        return;
+      }
+      if (event.target.closest('[data-check-start]')) {
+        startBtn.focus({ preventScroll: true });
+        startBtn.classList.remove('note-flash');
+        void startBtn.offsetWidth;
+        startBtn.classList.add('note-flash');
+        setTimeout(() => startBtn.classList.remove('note-flash'), 2600);
         return;
       }
       const goto = event.target.closest('[data-check-goto]')?.dataset.checkGoto;

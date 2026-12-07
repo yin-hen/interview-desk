@@ -619,6 +619,11 @@ kbd {
   border-left-color: var(--muted-soft);
   background: color-mix(in srgb, var(--surface-card) 55%, transparent);
 }
+.qitem.current {
+  opacity: 1;
+  border-left: 4px solid var(--primary-active);
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface-input));
+}
 .qitem.merging {
   border-left-style: dashed;
 }
@@ -1987,10 +1992,77 @@ body.overlay-lite #candidateSelect { display: none; }
 /* 收音模式不在悬浮窗里选了；「面试官发言」与声道切换已移到底部操作栏，整条隐藏 */
 body.overlay-lite .capture-bar { display: none; }
 
+body.overlay-lite .shell .hint,
+body.overlay-lite .shell .qitem .meta,
+body.overlay-lite .shell .qitem.partial,
+body.overlay-lite .shell .qitem-btn,
+body.overlay-lite .shell .link,
+body.overlay-lite .shell .small-pill,
+body.overlay-lite .shell .panel-head,
+body.overlay-lite .shell .lite-summary,
+body.overlay-lite .shell .health-pill,
+body.overlay-lite .shell .ephemeral-notice,
+body.overlay-lite .shell .audio-channels,
+body.overlay-lite .shell .ch-degraded,
+body.overlay-lite .shell .code-copy,
+body.overlay-lite .shell .recall-status-text,
+body.overlay-lite .shell .knowledge-badge,
+body.overlay-lite .shell .rag-citation-item,
+body.overlay-lite .shell .alert-bar,
+body.overlay-lite .shell .ov-settings-note,
+body.overlay-lite .shell #btnInterviewer { font-size: 12px; }
+
 /* ============ 极简窗口：只留「面试官提问」「答案」与收音按钮 ============ */
 #btnInputToggle { display: none; }
 .panel-tools .link { display: inline-flex; align-items: center; gap: 4px; }
 .panel-tools .link[hidden] { display: none; }
+.panel-tools .link[aria-pressed="true"],
+.panel-tools .link[aria-expanded="true"] {
+  color: var(--primary-active);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 34%, transparent);
+}
+.answer-font-tools {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 0 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.answer-font-size {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.answer-more-icon { font-size: 16px; line-height: 1; }
+.answer-more-menu {
+  position: fixed;
+  position-area: bottom span-left;
+  position-try-fallbacks: flip-block;
+  width: max-content;
+  min-width: 104px;
+  margin: 4px 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-input);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--shadow-color) 20%, transparent);
+}
+.panel-tools .answer-more-menu .link {
+  width: 100%;
+  padding: 6px 8px;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+}
+.panel-tools .answer-more-menu .link[hidden] { display: none; }
+.answer-more-menu .link:focus-visible {
+  background: var(--surface-soft);
+  outline: 1px solid var(--primary);
+  outline-offset: -1px;
+}
 .panel-tools .tool-icon {
   display: none;
   width: 14px;
@@ -2015,6 +2087,7 @@ body.overlay-minimal #answerHint,
 body.overlay-minimal #serviceHealthPill .health-label,
 body.overlay-minimal #btnShot .pill-label,
 body.overlay-minimal .panel-tools .tool-label { display: none !important; }
+body.overlay-minimal .answer-font-size { display: none; }
 
 body.overlay-minimal #btnInputToggle { display: inline-flex; }
 body.overlay-minimal.minimal-input-open .composer-input { display: flex !important; }
@@ -2180,4 +2253,3 @@ body.overlay-minimal .ephemeral-notice-text {
   border-radius: 4px;
   padding-left: 8px;
 }
-#btnKeyHighlight[aria-pressed="true"] { color: var(--amber-line); }

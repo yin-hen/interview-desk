@@ -25,13 +25,13 @@
           </button>
         </div>
         <div class="controls">
-          <button class="icon" id="btnPin" title="置顶" aria-label="置顶">
+          <button class="icon" id="btnPin" title="置顶" aria-label="置顶" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l-1 5 4 3v3H6v-3l4-3-1-5Z" /><path d="M12 14v7" /></svg>
           </button>
-          <button class="icon" id="btnShield" title="防截屏" aria-label="防截屏">
+          <button class="icon" id="btnShield" title="防截屏" aria-label="防截屏" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.7-7 9-4-1.3-7-4.5-7-9V6l7-3Z" /><path d="M9.5 12.2l1.8 1.9 3.4-3.6" /></svg>
           </button>
-          <button class="icon" id="btnThrough" title="鼠标穿透" aria-label="鼠标穿透">
+          <button class="icon" id="btnThrough" title="鼠标穿透" aria-label="鼠标穿透" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v10.5h3L7 21l3 .9 2.2-6.4H15L6 3Z" /></svg>
           </button>
           <button
@@ -129,18 +129,26 @@
                 <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="10" height="11" rx="2" /><path d="M5 15V5.5A1.5 1.5 0 0 1 6.5 4H15" /></svg>
                 <span class="tool-label">复制</span>
               </button>
-              <button class="link" id="btnAnswerFontDown" type="button" title="缩小答案字号（Ctrl+Shift+↓）">A-</button>
-              <button class="link" id="btnAnswerFontUp" type="button" title="放大答案字号（Ctrl+Shift+↑）">A+</button>
-              <button class="link" id="btnKeyHighlight" type="button" title="高亮结论 / 重点句" aria-pressed="false">重点</button>
-              <button class="link" id="btnPromptMode" type="button" title="折叠提问区并放大答案便于照读">
+              <div class="answer-font-tools" role="group" aria-label="答案字号">
+                <button class="link" id="btnAnswerFontDown" type="button" title="缩小答案字号（Ctrl+Shift+↓）" aria-label="缩小答案字号">A-</button>
+                <output class="answer-font-size" id="answerToolbarFontSize">14px</output>
+                <button class="link" id="btnAnswerFontUp" type="button" title="放大答案字号（Ctrl+Shift+↑）" aria-label="放大答案字号">A+</button>
+              </div>
+              <button class="link" id="btnKeyHighlight" type="button" title="高亮结论 / 重点句" aria-label="重点" aria-pressed="false">
+                <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.4 4.8 5.3.8-3.8 3.8.9 5.3-4.8-2.5-4.8 2.5.9-5.3-3.8-3.8 5.3-.8L12 4Z" /></svg>
+                <span class="tool-label">重点</span>
+              </button>
+              <button class="link" id="btnPromptMode" type="button" title="折叠提问区并放大答案便于照读" aria-label="提词" aria-pressed="false">
                 <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" /></svg>
                 <span class="tool-label">提词</span>
               </button>
-              <button class="link" id="btnVisionSource" type="button" hidden>识别依据</button>
-              <button class="link" id="btnHistory" type="button" title="历史记录">
-                <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></svg>
-                <span class="tool-label">历史</span>
+              <button class="link" id="btnAnswerMore" type="button" title="更多答案操作" aria-label="更多答案操作" aria-haspopup="menu" aria-expanded="false" aria-controls="answerMoreMenu" popovertarget="answerMoreMenu">
+                <span class="answer-more-icon" aria-hidden="true">⋯</span><span class="tool-label">更多</span>
               </button>
+              <div class="answer-more-menu" id="answerMoreMenu" popover="auto" role="menu" aria-labelledby="btnAnswerMore">
+                <button class="link" id="btnHistory" type="button" role="menuitem" tabindex="-1">历史</button>
+                <button class="link" id="btnVisionSource" type="button" role="menuitem" tabindex="-1" hidden>识别依据</button>
+              </div>
             </div>
           </div>
           <div class="answer-knowledge-bar recall-box" id="answerKnowledgeBar" hidden>

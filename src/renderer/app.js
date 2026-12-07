@@ -118,6 +118,7 @@ let streaming = false;
 let activeAnswerId = 0;
 let answerBuffer = '';
 let lastAskedQuestion = '';
+let pendingTranscriptItem = null;
 let bankAddedAnswerId = 0;
 let visionContext = null;
 const partialItemsBySource = new Map();
@@ -819,9 +820,14 @@ function currentAnswerFontSize() {
   return Math.min(22, Math.max(12, Number(state?.config?.window?.answerFontSize) || 14));
 }
 
+function renderAnswerFontSize(size) {
+  document.documentElement.style.setProperty('--answer-font-size', `${size}px`);
+  $('answerToolbarFontSize').value = `${size}px`;
+}
+
 async function setAnswerFontSize(size) {
   const clamped = Math.min(22, Math.max(12, Math.round(Number(size) || 14)));
-  document.documentElement.style.setProperty('--answer-font-size', `${clamped}px`);
+  renderAnswerFontSize(clamped);
   if (els.fontSizeRange) els.fontSizeRange.value = String(clamped);
   if (els.fontSizeValue) els.fontSizeValue.textContent = `${clamped}px`;
   try {
@@ -1205,13 +1211,19 @@ function applyState(next) {
   if (stoppedAudio && !els.historyModal?.hidden) void loadRecordings();
   renderIdleHint();
   const { window: win, audio } = next;
-  $('btnPin').classList.toggle('on', win.alwaysOnTop);
-  $('btnShield').classList.toggle('on', win.contentProtection);
-  $('btnThrough').classList.toggle('on', win.clickThrough);
+  for (const [id, enabled] of [
+    ['btnPin', win.alwaysOnTop],
+    ['btnShield', win.contentProtection],
+    ['btnThrough', win.clickThrough],
+    ['btnPromptMode', win.teleprompter],
+  ]) {
+    const button = $(id);
+    button.classList.toggle('on', Boolean(enabled));
+    button.setAttribute('aria-pressed', String(Boolean(enabled)));
+  }
   els.shell?.classList.toggle('click-through', Boolean(win.clickThrough));
   els.shell?.classList.toggle('teleprompter', Boolean(win.teleprompter));
   if (els.btnPromptMode) {
-    els.btnPromptMode.classList.toggle('on', Boolean(win.teleprompter));
     // 极简里按钮只剩图标，文字写在 .tool-label 里
     const promptLabel = els.btnPromptMode.querySelector('.tool-label');
     const promptText = win.teleprompter ? '退出提词' : '提词';
@@ -1219,7 +1231,7 @@ function applyState(next) {
     else els.btnPromptMode.textContent = promptText;
   }
   const fontSize = Math.min(22, Math.max(12, Number(win.answerFontSize) || 14));
-  document.documentElement.style.setProperty('--answer-font-size', `${fontSize}px`);
+  renderAnswerFontSize(fontSize);
   if (els.throughTag) {
     els.throughTag.hidden = !win.clickThrough;
     const shortcut = next.shortcuts?.toggleClickThrough || 'Ctrl+Shift+T';
@@ -1737,6 +1749,8 @@ function renderRestoredConversation({ mode = 'session', session = null, entries 
   answerBuffer = '';
   streaming = false;
   activeAnswerId = 0;
+  lastAskedQuestion = '';
+  pendingTranscriptItem = null;
   visionContext = null;
   if ($('btnVisionSource')) $('btnVisionSource').hidden = true;
   closeVisionModal();
@@ -1756,6 +1770,8 @@ function renderRestoredConversation({ mode = 'session', session = null, entries 
   const latest = list[list.length - 1];
   if (latest && latest.answer) {
     answerBuffer = String(latest.answer);
+    lastAskedQuestion = String(latest.question);
+    markCurrentTranscriptItem(els.transcript.lastElementChild);
     els.answerHint.textContent = `历史载入 · 共 ${list.length} 轮`;
     renderAnswer(answerBuffer);
     scrollAnswerTo(0);
@@ -1770,6 +1786,8 @@ function renderRestoredConversation({ mode = 'session', session = null, entries 
 
 function resetConversationUi(emptyText = '已清空') {
   clearPartialTranscript();
+  lastAskedQuestion = '';
+  pendingTranscriptItem = null;
   answerBuffer = '';
   streaming = false;
   activeAnswerId = 0;
@@ -2818,8 +2836,10 @@ async function loadSelectedHistoryToMain() {
     const { entry } = res;
     clearPartialTranscript();
     els.transcript.innerHTML = '';
+    lastAskedQuestion = entry.question || '';
+    pendingTranscriptItem = null;
     if (entry.question) {
-      addTranscript(entry.question, 0);
+      markCurrentTranscriptItem(addTranscript(entry.question, 0));
     } else {
       els.transcript.innerHTML = '<p class="empty">已载入历史回答</p>';
     }
@@ -2860,6 +2880,56 @@ async function clearHistoryFromUi() {
   } catch (error) {
     toast(`清空历史失败：${error.message}`);
   }
+}
+
+function bindAnswerMoreMenu() {
+  const trigger = $('btnAnswerMore');
+  const menu = $('answerMoreMenu');
+  const items = () => Array.from(menu.querySelectorAll('[role="menuitem"]:not([hidden])'));
+
+  menu.addEventListener('beforetoggle', (event) => {
+    trigger.setAttribute('aria-expanded', String(event.newState === 'open'));
+  });
+  menu.addEventListener('toggle', (event) => {
+    if (event.newState === 'open' && !menu.contains(document.activeElement)) items()[0]?.focus();
+  });
+  trigger.addEventListener('keydown', (event) => {
+    if (!['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (!menu.matches(':popover-open')) menu.showPopover({ source: trigger });
+    const options = items();
+    (event.key === 'ArrowUp' ? options.at(-1) : options[0])?.focus();
+  });
+  menu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      menu.hidePopover();
+      trigger.focus();
+      return;
+    }
+    const options = items();
+    const index = options.indexOf(document.activeElement);
+    const next = {
+      ArrowDown: (index + 1) % options.length,
+      ArrowUp: (index - 1 + options.length) % options.length,
+      Home: 0,
+      End: options.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    options[next]?.focus();
+  });
+  menu.addEventListener('focusout', (event) => {
+    if (event.relatedTarget && event.relatedTarget !== trigger && !menu.contains(event.relatedTarget) && menu.matches(':popover-open')) {
+      menu.hidePopover();
+    }
+  });
+  menu.addEventListener('click', (event) => {
+    if (!event.target.closest('[role="menuitem"]') || !menu.matches(':popover-open')) return;
+    menu.hidePopover();
+    trigger.focus();
+  }, { capture: true });
 }
 
 function openHistory() {
@@ -2920,6 +2990,7 @@ function renderTranscriptItemContent(
   } = {},
 ) {
   const classes = ['qitem'];
+  if (p.getAttribute('aria-current') === 'true') classes.push('current');
   if (history) classes.push('history');
   if (source === 'microphone') classes.push('src-mic');
   else if (source === 'loopback') classes.push('src-loopback');
@@ -2995,6 +3066,15 @@ function addTranscript(text, elapsedMs, options = {}) {
   }
   els.transcript.scrollTop = els.transcript.scrollHeight;
   return p;
+}
+
+function markCurrentTranscriptItem(item) {
+  const current = els.transcript.querySelector('.qitem.current');
+  if (current === item) return;
+  current?.classList.remove('current');
+  current?.removeAttribute('aria-current');
+  item?.classList.add('current');
+  item?.setAttribute('aria-current', 'true');
 }
 
 function findTranscriptItemByUtteranceId(utteranceId, source = '') {
@@ -4148,6 +4228,7 @@ function bind() {
     if (tab?.dataset?.tabTarget) activateSettingsTab(tab.dataset.tabTarget);
   });
   $('btnHistory').onclick = openHistory;
+  bindAnswerMoreMenu();
   $('btnCloseHistory').onclick = closeHistory;
   $('btnCloseHistoryFoot').onclick = closeHistory;
   $('btnClearHistory').onclick = clearHistoryFromUi;
@@ -5116,7 +5197,10 @@ function bind() {
     if (!text) return;
     if (button.dataset.action === 'ask') {
       lastAskedQuestion = text;
-      void window.api.ask(text);
+      pendingTranscriptItem = item;
+      void window.api.ask(text).finally(() => {
+        if (pendingTranscriptItem === item) pendingTranscriptItem = null;
+      });
     } else if (button.dataset.action === 'append') {
       const existing = els.question.value.trim();
       els.question.value = existing ? `${existing} ${text}` : text;
@@ -5215,7 +5299,7 @@ function bind() {
   els.fontSizeRange?.addEventListener('input', () => {
     const size = Math.min(22, Math.max(12, Number(els.fontSizeRange.value) || 14));
     els.fontSizeValue.textContent = `${size}px`;
-    document.documentElement.style.setProperty('--answer-font-size', `${size}px`);
+    renderAnswerFontSize(size);
   });
   els.fontSizeRange?.addEventListener('change', () => {
     const size = Math.min(22, Math.max(12, Number(els.fontSizeRange.value) || 14));
@@ -5506,6 +5590,16 @@ function subscribe() {
     // 题目以主进程广播为准：自动作答（语音触发）也能拿到正确的题目
     const asked = String(payload?.question || '').trim();
     if (asked) lastAskedQuestion = asked;
+    const pending = pendingTranscriptItem;
+    pendingTranscriptItem = null;
+    const matchesQuestion = (item) => item?.dataset.text?.trim() === asked;
+    const transcriptItem = asked && (
+      (payload?.source === 'manual' && pending?.isConnected && matchesQuestion(pending) ? pending : null) ||
+      Array.from(els.transcript.querySelectorAll('.qitem[data-text]:not(.history)')).findLast((item) =>
+        matchesQuestion(item) && (!payload?.audioChannel || item.dataset.source === payload.audioChannel),
+      ) || addTranscript(asked, 0)
+    );
+    markCurrentTranscriptItem(transcriptItem || null);
     streaming = true;
     answerBuffer = '';
     recallManuallyToggled = false;
@@ -5680,6 +5774,7 @@ function subscribe() {
     toast(`识别依据已就绪：${count}${gate}`);
   });
   window.api.onVisionSkipped((payload) => {
+    markCurrentTranscriptItem(null);
     streaming = false;
     answerBuffer = '';
     els.answerHint.textContent = '';

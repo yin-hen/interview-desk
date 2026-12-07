@@ -1,3 +1,8 @@
+.ws-view-home {
+  display: flex;
+  flex-direction: column;
+}
+
 .ws-view-home .home-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
@@ -50,7 +55,31 @@
 .home-pill.warn { border-color: color-mix(in srgb, var(--amber) 55%, transparent); color: var(--warn-ink); }
 .home-pill.bad { border-color: color-mix(in srgb, var(--bad) 45%, transparent); color: var(--bad-ink); }
 
-.home-actions {
+.ws-view-home .home-launch-footer {
+  position: sticky;
+  bottom: calc(-1 * var(--ws-host-bottom-padding));
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: auto;
+  padding: 12px 0 calc(6px + var(--ws-host-bottom-padding));
+  border-top: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.ws-view-home .home-grid { margin-bottom: 14px; }
+.ws-view-home .home-launch-summary {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ws-view-home .home-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
@@ -132,7 +161,7 @@
   font-size: 11.5px;
   color: var(--muted);
 }
-/* ── 面试窗口启动卡：三项设置 + 启动按钮，独占一整行 ───────────────────── */
+/* ── 面试窗口启动设置 ──────────────────────────────────────────────── */
 .home-card-launch { grid-column: 1 / -1; }
 .home-form {
   display: grid;

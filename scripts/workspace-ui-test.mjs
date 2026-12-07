@@ -111,6 +111,67 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
     });
   }
 
+  await step('主页启动底栏与模型保存栏', async () => {
+    const [originalWidth, originalHeight] = win.getSize();
+    const originalTheme = await win.webContents.executeJavaScript('window.api.getState().then((state) => state.config.window.theme)');
+    const setTheme = async (theme) => {
+      await win.webContents.executeJavaScript(`window.api.saveConfig({ window: { theme: ${JSON.stringify(theme)} } })`);
+      if (theme !== 'auto') {
+        await waitFor(() => win.webContents.executeJavaScript(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`));
+      }
+    };
+    try {
+      await go('home');
+      for (const [width, height, theme] of [[1280, 800, 'light'], [1600, 1000, 'dark']]) {
+        win.setSize(width, height);
+        await setTheme(theme);
+        await delay(150);
+        const layout = await win.webContents.executeJavaScript(`(() => {
+          const host = document.getElementById('wsHost');
+          host.scrollTop = 0;
+          const button = document.getElementById('homeBtnStart');
+          const rect = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+          return {
+            scroll: host.scrollTop,
+            intro: document.getElementById('homeCheckBody').getClientRects().length > 0,
+            visible: rect.width > 0 && rect.bottom <= host.getBoundingClientRect().bottom && button.contains(hit),
+            summary: document.getElementById('homeLaunchSummary').textContent,
+          };
+        })()`);
+        if (!layout.intro || layout.scroll !== 0 || !layout.visible || !layout.summary.includes('录音')) {
+          failures.push(`主页 ${width}×${height} 启动按钮应在首屏可点击（${JSON.stringify(layout)}）`);
+        }
+        const shot = await win.webContents.capturePage();
+        fs.writeFileSync(path.join(app.getPath('userData'), `home-${width}x${height}-${theme}.png`), shot.toPNG());
+      }
+      await go('models');
+      const states = await win.webContents.executeJavaScript(`(async () => {
+        const host = document.getElementById('wsHost');
+        const footer = document.querySelector('.mp-footer');
+        const lastField = document.querySelector('#mpModelsHost fieldset:last-of-type');
+        const states = [];
+        for (const fraction of [0, 0.5, 1]) {
+          host.scrollTop = Math.round((host.scrollHeight - host.clientHeight) * fraction);
+          await new Promise(requestAnimationFrame);
+          const rect = footer.getBoundingClientRect();
+          const bottom = host.getBoundingClientRect().bottom;
+          states.push({
+            gap: Math.round(bottom - rect.bottom),
+            lastVisible: lastField.getBoundingClientRect().bottom <= rect.top,
+          });
+        }
+        return states;
+      })()`);
+      if (states.some(({ gap }) => gap > 1) || !states.at(-1).lastVisible) {
+        failures.push(`保存栏下方应无内容露出，最后一组应能滚到保存栏上方（${JSON.stringify(states)}）`);
+      }
+    } finally {
+      win.setSize(originalWidth, originalHeight);
+      await setTheme(originalTheme);
+    }
+  });
+
   // 工作台窗口必须能调用主窗口名下的 IPC
   const ipcFromWorkspace = await step('工作台 IPC', () =>
     win.webContents.executeJavaScript(
@@ -803,8 +864,8 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
         channels: shown(document.getElementById('audioChannels')),
         meter: shown(document.querySelector('section.meter')),
         summary: shown(document.getElementById('liteSummary')),
-        toolLabel: shown(document.querySelector('#btnHistory .tool-label')),
-        toolIcon: shown(document.querySelector('#btnHistory .tool-icon')),
+        toolLabel: shown(document.querySelector('#btnAnswerMore .tool-label')),
+        toolIcon: shown(document.querySelector('#btnAnswerMore .answer-more-icon')),
         pressed: document.getElementById('btnMinimal')?.getAttribute('aria-pressed'),
         expanded: document.getElementById('btnInputToggle')?.getAttribute('aria-expanded'),
       });
@@ -1177,6 +1238,7 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
       questions: Array.from(document.querySelectorAll('#transcriptList .qitem')).map(
         (el) => el.dataset.text || '',
       ),
+      currentQuestions: Array.from(document.querySelectorAll('#transcriptList .qitem.current[aria-current="true"]')).map((el) => el.dataset.text),
       historyTags: document.querySelectorAll('#transcriptList .qitem .meta.history').length,
       answerText: (document.getElementById('answerBody')?.textContent || '').trim(),
       answerHint: document.getElementById('answerHint')?.textContent || '',
@@ -1195,6 +1257,53 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
     } catch (error) {
       // 截图失败不影响断言
     }
+    const overlay = mainWindow.webContents;
+    mainWindow.show();
+    mainWindow.focus();
+    await delay(150);
+    await overlay.executeJavaScript("document.getElementById('btnAnswerMore').focus()");
+    const key = async (keyCode) => {
+      overlay.sendInputEvent({ type: 'keyDown', keyCode });
+      overlay.sendInputEvent({ type: 'keyUp', keyCode });
+      await delay(70);
+    };
+    const menuState = () => overlay.executeJavaScript(`({
+      open: document.getElementById('answerMoreMenu').matches(':popover-open'),
+      focused: document.activeElement.id,
+      evidenceVisible: document.getElementById('btnVisionSource').getClientRects().length > 0,
+    })`);
+    await key('Enter');
+    const opened = await menuState();
+    overlay.send('vision:context', { mode: 'ocr', ocrText: '截图问题' });
+    await delay(70);
+    await key('Down');
+    const down = await menuState();
+    await key('Up');
+    const up = await menuState();
+    await key('Escape');
+    const closed = await menuState();
+    await key('Space');
+    const reopened = await menuState();
+    const outside = await overlay.executeJavaScript(`(() => {
+      const rect = document.getElementById('answerBody').getBoundingClientRect();
+      return { x: Math.round(rect.left + 12), y: Math.round(rect.bottom - 10) };
+    })()`);
+    overlay.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...outside });
+    overlay.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...outside });
+    await delay(100);
+    const dismissed = await menuState();
+    if (!opened.open || opened.focused !== 'btnHistory' || opened.evidenceVisible ||
+        down.focused !== 'btnVisionSource' || up.focused !== 'btnHistory' || closed.open || closed.focused !== 'btnAnswerMore' ||
+        !reopened.open || dismissed.open) {
+      failures.push(`答案「更多」菜单的键盘或外部点击行为异常（${JSON.stringify({ opened, down, up, closed, reopened, dismissed })}）`);
+    }
+    await overlay.executeJavaScript("document.getElementById('answerMoreMenu').hidePopover()");
+    overlay.send('capture:started', { analyze: true });
+    overlay.send('asr:final', { text: '下一道实时问题', utteranceId: 900, source: 'loopback' });
+    overlay.send('llm:start', { id: 900, question: '下一道实时问题', source: 'voice', audioChannel: 'loopback' });
+    const liveCurrent = await overlay.executeJavaScript(`Array.from(document.querySelectorAll('#transcriptList .qitem.current'), (item) => item.dataset.text)`);
+    overlay.send('llm:done', { id: 900, question: '下一道实时问题', answer: '下一道实时答案' });
+    if (liveCurrent.join('|') !== '下一道实时问题') failures.push('回放后实时作答应把高亮切换到新问题');
     deleteHistorySession(session.id);
     win.restore();
     win.show();
@@ -1273,6 +1382,25 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
       };
     })()`);
     const expanded = { ...expandedHead, ...expandedBody };
+    const [widthBefore, heightBefore] = win.getSize();
+    try {
+      for (const width of [1000, 1600]) {
+        win.setSize(width, heightBefore);
+        await delay(150);
+        const toolbar = await win.webContents.executeJavaScript(`(() => {
+          const tools = document.querySelector('.sr-section-tools');
+          const label = tools.querySelector('.sr-bank-position');
+          const heights = Array.from(tools.querySelectorAll('.small-pill, .sr-bank-select'), (el) => el.offsetHeight);
+          return { wrap: getComputedStyle(tools).flexWrap, whiteSpace: getComputedStyle(label).whiteSpace, heights };
+        })()`);
+        if (toolbar.wrap !== 'wrap' || toolbar.whiteSpace !== 'nowrap' ||
+            !toolbar.heights[0] || new Set(toolbar.heights).size !== 1) {
+          failures.push(`场次工具栏在宽 ${width} 时应整齐换行，按钮和下拉框等高（${JSON.stringify(toolbar)}）`);
+        }
+      }
+    } finally {
+      win.setSize(widthBefore, heightBefore);
+    }
     await capture(shotOpen);
     // 回放前的二次确认走页面内的确认框：直接桩成「确认」
     await win.webContents.executeJavaScript('window.__ID_WORKSPACE__.ctx.bridge.confirm = () => Promise.resolve(true); true');
@@ -1284,7 +1412,8 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
         activeNav: document.querySelector('.ws-nav-item.active')?.dataset.wsView || '',
         meetingHost: Boolean(document.querySelector('#meetingHost main.panels')),
         questions: Array.from(document.querySelectorAll('#transcriptList .qitem')).map((el) => el.dataset.text || ''),
-        historyTags: document.querySelectorAll('#transcriptList .qitem .meta.history').length,
+        currentQuestions: Array.from(document.querySelectorAll('#transcriptList .qitem.current[aria-current="true"]')).map((el) => el.dataset.text),
+      historyTags: document.querySelectorAll('#transcriptList .qitem .meta.history').length,
         answerHint: document.getElementById('answerHint')?.textContent || '',
       };
     })()`);
@@ -1574,6 +1703,7 @@ if (!meetingLite.channelsAfterComposer) failures.push('面试会议页的电平�
     if (!replayed.questions.includes('场次记录问题 A1') || !replayed.questions.includes('场次记录问题 A2')) {
       failures.push(`回放没有把整场问答加载进面试会议（${replayed.questions.join('|')}）`);
     }
+    if (replayed.currentQuestions.join('|') !== '场次记录问题 A2') failures.push('面试会议回放应高亮最后一题');
     if (!replayed.historyTags) failures.push('回放的问答缺少「历史」标记');
     if (!expanded.exportButton || expanded.exportLabel !== '导出本场问答题') {
       failures.push(`「问答记录」里缺少「导出本场问答题」按钮（${expanded.exportLabel}）`);
@@ -1818,6 +1948,7 @@ if (homeSession.noticeClosed?.hiddenBefore !== false || homeSession.noticeClosed
     if (!questions.includes('回放测试问题 1') || !questions.includes('回放测试问题 2')) {
       failures.push(`继续当前场次没有回放历史问题（${JSON.stringify(questions)}）`);
     }
+    if (sessionReplay.replay?.currentQuestions?.join('|') !== '回放测试问题 2') failures.push('悬浮窗回放应高亮最后一题');
     if (sessionReplay.replay?.historyTags !== 2) failures.push('回放的历史问题没有「历史」标记');
     if (!String(sessionReplay.replay?.answerText || '').includes('回放测试答案 2')) {
       failures.push('答案区没有显示最近一条历史答案');

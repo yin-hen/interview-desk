@@ -531,10 +531,15 @@ export async function runTestMode({
       };
       const outcome = await answerScreenshot(result, { recordHistory: false });
       await delay(200);
-      const bypassUiBefore = await mainWindow.webContents.executeJavaScript(`(() => ({
-        hasBypassBtn: Boolean(document.getElementById('btnBypassGate')),
-        hasVisionSource: !document.getElementById('btnVisionSource').hidden
-      }))()`);
+      const bypassUiBefore = await mainWindow.webContents.executeJavaScript(`(() => {
+        document.getElementById('btnAnswerMore').click();
+        const result = {
+          hasBypassBtn: Boolean(document.getElementById('btnBypassGate')),
+          hasVisionSource: document.getElementById('btnVisionSource').getClientRects().length > 0
+        };
+        document.getElementById('answerMoreMenu').hidePopover();
+        return result;
+      })()`);
 
       await mainWindow.webContents.executeJavaScript(`(() => {
         document.getElementById('btnBypassGate')?.click();
@@ -550,6 +555,7 @@ export async function runTestMode({
       );
 
       await mainWindow.webContents.executeJavaScript(`(() => {
+        document.getElementById('btnAnswerMore').click();
         document.getElementById('btnVisionSource')?.click();
         return true;
       })()`);
@@ -579,6 +585,7 @@ export async function runTestMode({
       });
       const localOutcome = await answerScreenshot(result, { recordHistory: false });
       const localScreenshot = await mainWindow.webContents.executeJavaScript(`(() => {
+        document.getElementById('btnAnswerMore').click();
         document.getElementById('btnVisionSource')?.click();
         return document.getElementById('visionText')?.value || '';
       })()`);
@@ -868,7 +875,7 @@ export async function runTestMode({
           fs.writeFileSync(bottomFile, bottom.toPNG());
 
           await mainWindow.webContents.executeJavaScript(
-            "document.getElementById('btnCloseSettings').click(); document.getElementById('btnHistory').click(); true",
+            "document.getElementById('btnCloseSettings').click(); document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click(); true",
           );
           await delay(350);
           const historyModal = await mainWindow.webContents.capturePage();
@@ -1125,7 +1132,7 @@ export async function runTestMode({
             pillTitle: document.getElementById('serviceHealthPill').title
           })`);
           const historyUi = await mainWindow.webContents.executeJavaScript(`(async () => {
-            document.getElementById('btnHistory').click();
+            document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click();
             await new Promise((resolve) => setTimeout(resolve, 160));
             const opened = !document.getElementById('historyModal').hidden;
             const count = document.getElementById('historyCount').textContent;
@@ -1188,7 +1195,8 @@ export async function runTestMode({
           await delay(150);
           const promptOnUi = await mainWindow.webContents.executeJavaScript(`({
             shellClass: document.querySelector('.shell')?.className || '',
-            btnText: document.querySelector('#btnPromptMode .tool-label')?.textContent.trim() || ''
+            btnText: document.querySelector('#btnPromptMode .tool-label')?.textContent.trim() || '',
+            pressed: document.getElementById('btnPromptMode').getAttribute('aria-pressed')
           })`);
           const teleprompterConfigOn = getConfig().window.teleprompter === true;
           await mainWindow.webContents.executeJavaScript(
@@ -1227,6 +1235,7 @@ export async function runTestMode({
           const answerLiveUi = await mainWindow.webContents.executeJavaScript(`({
             stopVisible: getComputedStyle(document.getElementById('btnStopAnswer')).display !== 'none',
             copyVisible: getComputedStyle(document.getElementById('btnCopyAnswer')).display !== 'none',
+            current: Array.from(document.querySelectorAll('#transcriptList .qitem.current')).map((item) => item.dataset.text),
             codeCopyCount: document.querySelectorAll('#answerBody .code-copy').length,
             hasCopyBridge: typeof window.api.copyText === 'function',
             hasAbortBridge: typeof window.api.abortAnswer === 'function'
@@ -1868,6 +1877,7 @@ export async function runTestMode({
             appendedInput === '嗯，好的' &&
             promptOnUi.shellClass.includes('teleprompter') &&
             promptOnUi.btnText === '退出提词' &&
+            promptOnUi.pressed === 'true' &&
             teleprompterConfigOn &&
             throughOnUi.tagShown &&
             throughOnUi.shellThrough &&
@@ -1877,6 +1887,8 @@ export async function runTestMode({
             answerIdleUi.sourceHidden &&
             answerLiveUi.stopVisible &&
             answerLiveUi.copyVisible &&
+            answerLiveUi.current.length === 1 &&
+            answerLiveUi.current[0] === '测试问题' &&
             answerLiveUi.codeCopyCount === 1 &&
             answerLiveUi.hasCopyBridge &&
             answerLiveUi.hasAbortBridge &&
@@ -1981,7 +1993,7 @@ export async function runTestMode({
 
           mainWindow.showInactive();
           const ui = await mainWindow.webContents.executeJavaScript(`(async () => {
-            document.getElementById('btnHistory').click();
+            document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click();
             await new Promise((resolve) => setTimeout(resolve, 220));
             const opened = !document.getElementById('historyModal').hidden;
             const count = document.getElementById('historyCount').textContent;
@@ -2042,7 +2054,7 @@ export async function runTestMode({
               })),
             };
 
-            document.getElementById('btnHistory').click();
+            document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click();
             await new Promise((resolve) => setTimeout(resolve, 200));
             document.querySelectorAll('#historyList .history-item')[0]?.click();
             await new Promise((resolve) => setTimeout(resolve, 160));
@@ -2127,7 +2139,7 @@ export async function runTestMode({
             await window.api.toggleHistoryStar('${sessA.id}');
             document.getElementById('btnCloseHistoryFoot').click();
             await new Promise((resolve) => setTimeout(resolve, 100));
-            document.getElementById('btnHistory').click();
+            document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click();
             await new Promise((resolve) => setTimeout(resolve, 220));
             const sessionSelect = document.getElementById('historySessionFilter');
             const sessionOptionCount = sessionSelect ? sessionSelect.options.length : 0;
@@ -2143,7 +2155,7 @@ export async function runTestMode({
             document.getElementById('btnSwitchSession')?.click();
             await new Promise((resolve) => setTimeout(resolve, 180));
             const stateAfterSwitch = await window.api.getState();
-            document.getElementById('btnHistory').click();
+            document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click();
             await new Promise((resolve) => setTimeout(resolve, 200));
             document.getElementById('btnNewSession')?.click();
             await new Promise((resolve) => setTimeout(resolve, 200));

@@ -72,7 +72,7 @@ In **模型配置 → 向量连接** (Vector connection), click **填入 Ollama 
 - **Question-bank loop.** Questions that miss the bank can be added from the overlay or the session page (optionally bound to a profile preset, and all misses of a session can be added in one batch). The bank page supports multi-select delete and an import preview.
 - **Practice and review.** Use the adjustable overlay and teleprompter mode during practice. Search, bookmark, and export saved sessions as Markdown, and see the question-bank hit rate with a "misses only" filter.
 - **Overlay readability.** The answer panel has A- / A+ font buttons and `Ctrl+Shift+↑` / `Ctrl+Shift+↓`, and the **重点** (Key points) toggle highlights conclusion and recommendation lines.
-- **Session recording and on-demand transcription.** Turn on **保存面试录音** (Save session recording) on the Home page to keep one WAV per audio source. Full transcripts are generated on demand from the overlay history or the **场次记录** (Sessions) page; silent segments are skipped.
+- **Session recording and on-demand transcription.** Turn on **保存面试录音** (Save session recording) on the Home page to keep one WAV per audio source. Full transcripts are generated on demand from **More → History** in the overlay answer toolbar or the **场次记录** (Sessions) page; silent segments are skipped.
 - **About page.** Version information and a changelog. A configured GitHub release address enables manual update checks.
 
 ## Services and data
