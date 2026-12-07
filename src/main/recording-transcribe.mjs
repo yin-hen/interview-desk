@@ -97,57 +97,30 @@ export function readWavFile(file) {
 
 function transcribeWithRealtime({ pcm, sampleRate, asr, source, signal }) {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     let settled = false;
     let timer = null;
+    function settle(error, result) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+      manager.close();
+      if (error) reject(error);
+      else resolve(result);
+    }
+    const cancel = () => settle(new Error('转写已取消'));
     const manager = createRealtimeAsrManager({
       sessionId: 0,
       signal,
       asr,
-      onFinal: (payload) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try {
-          manager.close();
-        } catch {
-          /* ignore */
-        }
-        resolve({ text: payload?.text || '', elapsedMs: payload?.elapsedMs || 0 });
-      },
-      onError: (error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try {
-          manager.close();
-        } catch {
-          /* ignore */
-        }
-        reject(error instanceof Error ? error : new Error(String(error)));
-      },
-      onDiscard: (info) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try {
-          manager.close();
-        } catch {
-          /* ignore */
-        }
-        reject(new Error(`转写被中断：${info?.reason || 'unknown'}`));
-      },
+      onFinal: (payload) => settle(null, { text: payload?.text || '', elapsedMs: payload?.elapsedMs || 0 }),
+      onError: (error) => settle(error instanceof Error ? error : new Error(String(error))),
+      onDiscard: (info) => settle(new Error(`转写被中断：${info?.reason || 'unknown'}`)),
     });
+    signal?.addEventListener('abort', cancel, { once: true });
     timer = setTimeout(
-      () => {
-        if (settled) return;
-        settled = true;
-        try {
-          manager.close();
-        } catch {
-          /* ignore */
-        }
-        reject(new Error('百炼实时转写超时'));
-      },
+      () => settle(new Error('实时转写超时')),
       Math.max(30000, (Number(asr.requestTimeoutMs) || 15000) + 20000),
     );
 
@@ -184,7 +157,7 @@ function transcribeWithRealtime({ pcm, sampleRate, asr, source, signal }) {
   });
 }
 
-async function defaultTranscribe({ pcm, sampleRate, asr, source, signal }) {
+export async function transcribeAudioPcm({ pcm, sampleRate, asr, source, signal }) {
   if (resolveAsrProtocol(asr) === 'dashscope-realtime') {
     const setup = validateRealtimeAsrSetup(asr);
     if (!setup.ok) throw new Error(`${setup.error}${setup.hint ? `（${setup.hint}）` : ''}`);
@@ -207,7 +180,7 @@ export async function transcribeRecording({
   source = 'loopback',
   engine,
   writeTranscript = null,
-  transcribe = defaultTranscribe,
+  transcribe = transcribeAudioPcm,
   chunkSeconds,
   onProgress = null,
   signal = null,

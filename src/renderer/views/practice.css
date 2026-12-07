@@ -1,0 +1,39 @@
+.practice-dialog {
+  width: min(680px, calc(100vw - 40px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--canvas);
+  color: var(--ink);
+  box-shadow: 0 18px 55px #0004;
+}
+.practice-dialog::backdrop { background: #0007; }
+.practice-dialog > header, .practice-content { padding: 16px 22px; }
+.practice-dialog > header, .practice-dialog footer, .practice-review-title, .practice-questions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.practice-dialog > header { border-bottom: 1px solid var(--line); }
+.practice-dialog h2, .practice-dialog h3, .practice-dialog h4, .practice-dialog p { margin: 0; }
+.practice-dialog h2 { font-size: 19px; }
+.practice-dialog h3 { font-size: 17px; overflow-wrap: anywhere; }
+.practice-dialog h4 { font-size: 14px; overflow-wrap: anywhere; }
+.practice-body { display: grid; gap: 12px; }
+.practice-dialog .practice-session { margin-bottom: 4px; }
+.practice-session, .practice-progress { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.practice-dialog .practice-status { color: var(--primary-active); margin: 6px 0; }
+.practice-answer { display: grid; gap: 6px; font-weight: 600; }
+.practice-answer textarea { width: 100%; min-height: 90px; resize: vertical; font-weight: 400; }
+.practice-dialog footer { justify-content: flex-end; }
+.practice-questions { justify-content: flex-start; }
+.practice-questions [aria-pressed="true"] { border-color: var(--primary-active); color: var(--primary-active); }
+.practice-card { padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.practice-card > :not(:first-child) { margin-top: 6px; }
+.practice-card summary { cursor: pointer; }
+.practice-text, .practice-feedback { white-space: pre-wrap; overflow-wrap: anywhere; }
+.practice-feedback > div + div { margin-top: 10px; }
+.practice-feedback blockquote { margin: 0 0 4px; padding-inline-start: 8px; border-inline-start: 2px solid var(--primary-active); color: var(--muted); }

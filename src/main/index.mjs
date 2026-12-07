@@ -48,6 +48,8 @@ import { closeRegionSelector, pickRegion } from './region.mjs';
 import { transcribePcm } from './asr.mjs';
 import { createRealtimeAsrManager } from './realtime-asr.mjs';
 import { streamChat } from './llm.mjs';
+import { practiceReference, reviewPracticeAnswer, transcribePracticeAnswer } from './practice.mjs';
+import { PRACTICE_MAX_ANSWER, selectPracticeQuestions } from '../shared/practice.mjs';
 import { prepareScreenshotInput, resolveVisionLlm } from './vision.mjs';
 import { checkAsrHealth, checkServices, verifyServices } from './services.mjs';
 import { ensureLocalAsr, hasPendingAsrLifecycle, isLocalAsrConfigured, shutdownLocalAsr, stopLocalAsrIfOwned } from './local-asr.mjs';
@@ -152,6 +154,7 @@ function isWorkspaceUrl(url) {
   }
 }
 const modes = detectTestModes(process.argv);
+if (modes.isWorkspaceUiTest) app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 
 const repositoryUrl = typeof packageInfo.repository === 'string'
   ? packageInfo.repository
@@ -2884,7 +2887,56 @@ function trustedOn(channel, getWindow, expectedUrl, handler) {
   });
 }
 
+function registerPracticeIpc() {
+  let job = null;
+  const handle = (name, handler) => trustedHandle(`practice:${name}`, () => mainWindow, mainWindowUrl, (event, ...args) => {
+    if (!isWorkspaceIpcEvent(event)) throw new Error('模拟面试仅在工作台中可用');
+    return handler(event, ...args);
+  });
+  async function run(event, task, errorMessage) {
+    if (job) return { ok: false, error: '上一项操作仍在进行，请稍后重试' };
+    const controller = new AbortController();
+    job = controller;
+    const cancel = () => controller.abort();
+    event.sender.once('destroyed', cancel);
+    try {
+      return { ok: true, ...await task(controller.signal) };
+    } catch (error) {
+      if (!controller.signal.aborted) log.warn('practice request failed', { name: error.name });
+      return { ok: false, error: controller.signal.aborted ? '操作已取消' : errorMessage };
+    } finally {
+      event.sender.removeListener('destroyed', cancel);
+      job = null;
+    }
+  }
+  handle('questions', (_event, sessionId) => {
+    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 120 || sessionId === 'all') return [];
+    const { entries } = listHistory({ sessionId, limit: 500, status: 'ok', full: true });
+    return selectPracticeQuestions(entries.reverse());
+  });
+  handle('reference', async (_event, id) => {
+    const entry = typeof id === 'string' && id.length <= 120 ? getHistory(id) : null;
+    return entry?.question ? practiceReference(entry.question, getConfig()) : '';
+  });
+  handle('transcribe', (event, audio) => run(event, async (signal) => ({
+    text: await transcribePracticeAnswer(audio, getConfig().asr, signal),
+  }), '转写失败。可在「模型配置」检查语音识别服务，或直接输入回答。'));
+  handle('feedback', (event, options) => {
+    const { id, answer } = options || {};
+    const entry = typeof id === 'string' && id.length <= 120 ? getHistory(id) : null;
+    if (!entry?.question || typeof answer !== 'string' || !answer.trim() || answer.length > PRACTICE_MAX_ANSWER) {
+      return { ok: false, error: '请先作答并检查该历史题目仍然存在' };
+    }
+    return run(event, async (signal) => ({
+      feedback: await reviewPracticeAnswer({ question: entry.question, answer: answer.trim(), signal,
+        reference: await practiceReference(entry.question, getConfig()) }),
+    }), '暂时无法生成反馈，请检查大模型配置后重试。');
+  });
+  handle('cancel', () => job?.abort());
+}
+
 function registerIpc() {
+  registerPracticeIpc();
   trustedHandle('app:get-state', () => mainWindow, mainWindowUrl, () => state());
   trustedHandle('app:set-flags', () => mainWindow, mainWindowUrl, (_event, patch) =>
     applyFlags(patch),
@@ -4005,7 +4057,16 @@ async function bootstrap() {
       callback({});
     }
   });
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+  function isPracticeMicrophone(webContents, permission, details) {
+    return permission === 'media' && details?.isMainFrame === true &&
+      workspaceWindow && !workspaceWindow.isDestroyed() && webContents === workspaceWindow.webContents &&
+      isWorkspaceUrl(details.requestingUrl || webContents.getURL());
+  }
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    if (isPracticeMicrophone(webContents, permission, details)) {
+      callback(details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'audio');
+      return;
+    }
     const trusted =
       !modes.isAudioCancelTest &&
       !modes.isAudioPipelineTest &&
@@ -4016,7 +4077,8 @@ async function bootstrap() {
       Boolean(trusted && (permission === 'media' || permission === 'display-capture')),
     );
   });
-  session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, _origin, details) => {
+    if (isPracticeMicrophone(webContents, permission, details)) return details.mediaType === 'audio';
     const trusted =
       !modes.isAudioCancelTest &&
       !modes.isAudioPipelineTest &&

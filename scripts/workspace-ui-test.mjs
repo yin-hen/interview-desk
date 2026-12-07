@@ -1,9 +1,12 @@
 // 工作台 UI 自检：逐页挂载、截图，并验证 IPC 信任、状态广播、页面清理与 Esc 行为。
 // 由 `npm run workspace:ui-test`（electron . --workspace-ui-test）触发。
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { ipcMain } from 'electron';
 import { appendHistory, deleteHistorySession } from '../src/main/history.mjs';
+import { getConfig } from '../src/main/config.mjs';
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1625,6 +1628,98 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
       win.setSize(widthBefore, heightBefore);
     }
     await capture(shotOpen);
+    await step('模拟面试录音、复盘和重练', async () => {
+      const config = getConfig();
+      let audioRequests = 0;
+      let feedbackRequests = 0;
+      let feedbackInput;
+      const server = http.createServer(async (req, res) => {
+        if (req.url === '/transcribe') {
+          audioRequests += 1;
+          req.resume();
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ text: '我优化了接口性能' }));
+        } else if (req.url === '/v1/chat/completions') {
+          feedbackRequests += 1;
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const { messages } = JSON.parse(Buffer.concat(chunks).toString());
+          feedbackInput = JSON.parse(messages[1].content);
+          const delta = JSON.stringify([
+            { quote: '优化了接口性能', suggestion: '补充优化前后的延迟数据。' },
+            { quote: '并未出现在回答里', suggestion: '这一条应被过滤。' },
+          ]);
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\ndata: [DONE]\n\n`);
+        } else res.writeHead(404).end();
+      });
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+      });
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const execute = (code) => win.webContents.executeJavaScript(code);
+      const click = (act) => execute(`document.querySelector('.practice-dialog [data-practice="${act}"]').click()`);
+      const waitDom = (selector) => waitFor(() => execute(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+      try {
+        await execute(`window.api.saveConfig(${JSON.stringify({
+          asr: { protocol: 'whisper-http', url: base + '/transcribe', model: 'practice-asr', apiKey: '' },
+          llm: { baseUrl: base + '/v1', model: 'practice-llm', apiKey: '' },
+          audio: { inputDeviceId: '' },
+        })})`);
+        const entry = await execute(`window.api.addQaItem({ question: '场次记录问题 A1', answer: '模拟面试题库参考' })`);
+        assert.ok(entry);
+        const beforeState = await execute('window.api.getState().then(({ session }) => session.id)');
+        assert.equal(await mainWindow.webContents.executeJavaScript(`window.api.practiceQuestions('${sessionA}').then(() => false, () => true)`), true);
+        await execute(`document.querySelector('[data-session-id="${sessionA}"] [data-act="practice"]').click()`);
+        await waitDom('.practice-answer textarea');
+        assert.equal(await execute("document.querySelector('.practice-body h3').textContent"), '场次记录问题 A1');
+        const microphoneOnly = await execute(`navigator.mediaDevices.getUserMedia({ video: true }).then((stream) => {
+          stream.getTracks().forEach((track) => track.stop()); return false;
+        }, () => true)`);
+        assert.equal(microphoneOnly, true);
+        await click('record');
+        await waitFor(async () => {
+          const state = await execute("document.querySelector('.practice-status').textContent");
+          if (state.startsWith('无法')) throw new Error(state);
+          return state === '正在录音';
+        }, 2500);
+        await delay(900);
+        await click('record');
+        await waitFor(() => execute("document.querySelector('.practice-answer textarea').value === '我优化了接口性能'"));
+        assert.equal(audioRequests, 1);
+        await click('submit');
+        assert.equal(await execute("document.querySelector('.practice-body h3').textContent"), '场次记录问题 A2');
+        await click('skip');
+        await waitDom('[data-practice="play"]');
+        await click('play');
+        assert.equal(await execute("document.querySelector('[data-practice=play]').textContent"), '停止播放');
+        await waitFor(() => execute("document.querySelector('.practice-reference').textContent === '模拟面试题库参考'"));
+        assert.equal(feedbackRequests, 0);
+        await click('feedback');
+        await waitDom('.practice-feedback blockquote');
+        assert.deepEqual(feedbackInput, { question: '场次记录问题 A1', answer: '我优化了接口性能', reference: '模拟面试题库参考' });
+        assert.equal(await execute("document.querySelector('.practice-feedback').textContent.trim()"), '优化了接口性能补充优化前后的延迟数据。');
+        await capture(path.join(app.getPath('userData'), 'practice-review.png'));
+        await click('retry');
+        await execute(`(() => {
+          const field = document.querySelector('.practice-answer textarea');
+          field.value = '我把接口 P95 延迟从 420ms 降到 160ms';
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await click('submit');
+        assert.equal(await execute("document.querySelector('.practice-text').textContent"), '我把接口 P95 延迟从 420ms 降到 160ms');
+        assert.equal(await execute("document.querySelector('details.practice-card p').textContent"), '我优化了接口性能');
+        await click('close');
+        assert.equal(await execute("Boolean(document.querySelector('.practice-dialog'))"), false);
+        assert.equal(await execute('window.api.getState().then(({ session }) => session.id)'), beforeState);
+        assert.equal(await execute(`window.api.listHistory({ sessionId: '${sessionA}' }).then(({ entries }) => entries.length)`), 2);
+      } finally {
+        await execute(`document.querySelector('.practice-dialog [data-practice="close"]')?.click()`);
+        await execute(`window.api.saveConfig(${JSON.stringify({ asr: config.asr, llm: config.llm, audio: config.audio })})`);
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
     // 回放前的二次确认走页面内的确认框：直接桩成「确认」
     await win.webContents.executeJavaScript('window.__ID_WORKSPACE__.ctx.bridge.confirm = () => Promise.resolve(true); true');
     const replayed = await win.webContents.executeJavaScript(`(async () => {

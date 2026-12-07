@@ -1,6 +1,7 @@
 // 场次记录：一条就是一个面试场次，点开看问答 / 观测统计 / 录音，可一键回放到「面试会议」。
 // 逻辑全部在本页（只依赖 ctx.api / ctx.bridge / ctx.navigate），不再搬用悬浮窗的历史弹窗。
 
+import { openPractice } from './practice.js';
 import { formatRecordingDuration, recordingSourceLabel } from '../../shared/recording-core.mjs';
 
 const SOURCE_LABELS = { voice: '语音', manual: '手动', screenshot: '截图', tray: '托盘' };
@@ -35,7 +36,7 @@ function fmtBytes(bytes) {
 export default {
   id: 'history',
   title: '场次记录',
-  styles: ['views/history.css'],
+  styles: ['views/history.css', 'views/practice.css'],
 
   mount(container, ctx) {
     container.innerHTML = `
@@ -70,6 +71,7 @@ export default {
       failed: '',
     };
     const offs = [];
+    let closePractice = null;
     let lastCurrentId = ctx.getState()?.session?.id || '';
 
     const audioBusy = () => {
@@ -304,6 +306,7 @@ export default {
         ? `<button class="pill small-pill" data-act="rename-save" type="button">保存</button>
            <button class="link" data-act="rename-cancel" type="button">取消</button>`
         : `<button class="pill small-pill" data-act="replay" type="button" title="把这个场次的问答加载进「面试会议」">回放到面试会议</button>
+           ${session.okCount ? '<button class="link" data-act="practice" type="button">用本场题目练习</button>' : ''}
            <button class="link" data-act="rename" type="button">改名</button>
            <button class="link" data-act="export" type="button">导出</button>
            <button class="link row-delete" data-act="delete" type="button">删除</button>`;
@@ -488,6 +491,11 @@ export default {
       const entryId = button.closest('.sr-qa')?.dataset.entryId || '';
       if (act === 'section') return toggleSection(id, button.dataset.section);
       if (act === 'replay') return replay(id);
+      if (act === 'practice') {
+        closePractice?.();
+        closePractice = openPractice(container, ctx, state.sessions.find((session) => session.id === id), button);
+        return;
+      }
       if (act === 'rename') {
         state.editing = id;
         render();
@@ -673,6 +681,7 @@ export default {
     void refresh();
 
     return () => {
+      closePractice?.();
       window.clearTimeout(searchTimer);
       for (const off of offs) {
         if (typeof off === 'function') off();
