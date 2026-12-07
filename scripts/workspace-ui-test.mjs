@@ -218,8 +218,11 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
       await wait(150);
       const rowCount = () => document.querySelectorAll('#qaItemList .knowledge-row').length;
 
+      const batchVisible = () => ['qaBatchCount', 'btnDeleteSelectedQa', 'btnClearQaSelection'].every((id) => !hidden(id));
+      const batchHidden = () => ['qaBatchCount', 'btnDeleteSelectedQa', 'btnClearQaSelection'].every(hidden);
       const initial = {
         rows: rowCount(),
+        batchHidden: batchHidden(),
         panels: panels(),
         groupBar: Boolean(document.getElementById('qaGroupBar')),
         groupTools: Boolean(document.getElementById('qaGroupTools')),
@@ -263,9 +266,22 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
       await wait(150);
       const addClosed = hidden('qaPanelAdd');
 
-      document.querySelector('#qaItemList button[data-del-qa-id]')?.click();
+      const select = document.querySelector('#qaItemList input[data-qa-select]');
+      select.click();
+      const selected = batchVisible() && document.getElementById('qaBatchCount').textContent === '已选 1 题';
+      select.click();
+      const deselected = batchHidden();
+
+      const openDelete = () => document.querySelector('#qaItemList button[data-del-qa-id]')?.click();
+      openDelete();
+      const asksToDelete = !hidden('confirmModal') && document.getElementById('confirmMessage').textContent.includes('Go 的 GMP 模型是什么？');
+      document.getElementById('btnConfirmCancel').click();
+      await wait(120);
+      const cancelled = hidden('confirmModal') && rowCount() === afterAdd.rows;
+      openDelete();
+      document.getElementById('btnConfirmOk').click();
       await wait(600);
-      const afterDelete = { rows: rowCount() };
+      const afterDelete = { rows: rowCount(), selected, deselected, asksToDelete, cancelled };
 
       return { initial, importOpen, importClosed, addOpen, afterAdd, addClosed, afterDelete };
     })()`);
@@ -1695,6 +1711,10 @@ if (!overlayLite.channelsAfterComposer) failures.push('悬浮窗的电平行不�
       failures.push(`添加题目后应有 4 行且输入框清空（${afterAdd.rows}）`);
     }
     if (!addClosed) failures.push('点收起后添加面板应收起');
+    if (!initial.batchHidden || !afterDelete.selected || !afterDelete.deselected) {
+      failures.push('题库批量操作应只在勾选题目时显示');
+    }
+    if (!afterDelete.asksToDelete || !afterDelete.cancelled) failures.push('单条删除应确认题目，取消后应保留该题');
     if (afterDelete.rows !== 3) failures.push(`删除一条后应剩 3 行（${afterDelete.rows}）`);
   }
   if (homeRecall) {

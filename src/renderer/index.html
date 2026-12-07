@@ -404,12 +404,12 @@
               </div>
             </div>
 
-            <input id="qaSearchInput" type="search" placeholder="搜索题库题目或答案关键词" />
+            <input id="qaSearchInput" type="search" placeholder="搜索题库题目或答案关键词" aria-label="搜索题库" />
             <div class="qa-batch-bar" id="qaBatchBar">
               <label class="qa-batch-all"><input type="checkbox" id="qaSelectAll" /> 全选</label>
-              <span class="hint" id="qaBatchCount">未选择题目</span>
-              <button class="link danger" id="btnDeleteSelectedQa" type="button" disabled>删除所选</button>
-              <button class="link" id="btnClearQaSelection" type="button" disabled>取消选择</button>
+              <span class="hint" id="qaBatchCount" hidden></span>
+              <button class="link danger" id="btnDeleteSelectedQa" type="button" disabled hidden>删除所选</button>
+              <button class="link" id="btnClearQaSelection" type="button" disabled hidden>取消选择</button>
             </div>
             <div class="knowledge-list" id="qaItemList">
               <p class="empty">暂无题库条目</p>

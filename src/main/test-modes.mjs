@@ -1208,6 +1208,11 @@ export async function runTestMode({
               tagHiddenAfter: document.getElementById('throughTag').hidden
             };
           })()`);
+          const answerIdleUi = await mainWindow.webContents.executeJavaScript(`({
+            stopHidden: getComputedStyle(document.getElementById('btnStopAnswer')).display === 'none',
+            copyHidden: getComputedStyle(document.getElementById('btnCopyAnswer')).display === 'none',
+            sourceHidden: getComputedStyle(document.getElementById('btnVisionSource')).display === 'none'
+          })`);
           mainWindow.webContents.send('llm:start', {
             id: 77,
             question: '测试问题',
@@ -1220,8 +1225,8 @@ export async function runTestMode({
           });
           await delay(120);
           const answerLiveUi = await mainWindow.webContents.executeJavaScript(`({
-            stopVisible: !document.getElementById('btnStopAnswer').hidden,
-            copyVisible: !document.getElementById('btnCopyAnswer').hidden,
+            stopVisible: getComputedStyle(document.getElementById('btnStopAnswer')).display !== 'none',
+            copyVisible: getComputedStyle(document.getElementById('btnCopyAnswer')).display !== 'none',
             codeCopyCount: document.querySelectorAll('#answerBody .code-copy').length,
             hasCopyBridge: typeof window.api.copyText === 'function',
             hasAbortBridge: typeof window.api.abortAnswer === 'function'
@@ -1229,8 +1234,8 @@ export async function runTestMode({
           mainWindow.webContents.send('llm:aborted', { id: 77, answer: '示例回答' });
           await delay(100);
           const answerStoppedUi = await mainWindow.webContents.executeJavaScript(`({
-            stopHidden: document.getElementById('btnStopAnswer').hidden,
-            copyVisible: !document.getElementById('btnCopyAnswer').hidden
+            stopHidden: getComputedStyle(document.getElementById('btnStopAnswer')).display === 'none',
+            copyVisible: getComputedStyle(document.getElementById('btnCopyAnswer')).display !== 'none'
           })`);
           const config = getConfig();
           let verifyServer = null;
@@ -1867,6 +1872,9 @@ export async function runTestMode({
             throughOnUi.tagShown &&
             throughOnUi.shellThrough &&
             throughOnUi.tagHiddenAfter &&
+            answerIdleUi.stopHidden &&
+            answerIdleUi.copyHidden &&
+            answerIdleUi.sourceHidden &&
             answerLiveUi.stopVisible &&
             answerLiveUi.copyVisible &&
             answerLiveUi.codeCopyCount === 1 &&
@@ -1916,6 +1924,7 @@ export async function runTestMode({
               appendedInput,
               promptOnUi,
               throughOnUi,
+              answerIdleUi,
               answerLiveUi,
               answerStoppedUi,
               tier2Ui,

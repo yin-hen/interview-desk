@@ -906,10 +906,12 @@ kbd {
   padding: 2px 3px;
   border-radius: 5px;
 }
-.link:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.link:not(:disabled):hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .link.on { color: var(--primary-active); font-weight: 600; }
 .link.danger { color: var(--bad); }
-.link.danger:hover { color: var(--bad-ink); background: color-mix(in srgb, var(--bad) 9%, transparent); }
+.link.danger:not(:disabled):hover { color: var(--bad-ink); background: color-mix(in srgb, var(--bad) 9%, transparent); }
+.link:disabled { opacity: 0.45; cursor: default; background: transparent; }
+.link.danger:disabled { color: var(--muted); }
 
 .toast {
   position: fixed;
@@ -1988,6 +1990,7 @@ body.overlay-lite .capture-bar { display: none; }
 /* ============ 极简窗口：只留「面试官提问」「答案」与收音按钮 ============ */
 #btnInputToggle { display: none; }
 .panel-tools .link { display: inline-flex; align-items: center; gap: 4px; }
+.panel-tools .link[hidden] { display: none; }
 .panel-tools .tool-icon {
   display: none;
   width: 14px;
@@ -2141,6 +2144,22 @@ body.overlay-minimal .ephemeral-notice-text {
 }
 .bank-add-form .hint { margin: 0; font-size: 11px; color: var(--muted); }
 .bank-add-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+
+#qaSearchInput {
+  width: min(360px, 100%);
+  background: var(--surface-input);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+}
+#qaSearchInput:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 15%, transparent);
+}
 
 /* ============ 题库批量操作 ============ */
 .qa-batch-bar {

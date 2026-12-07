@@ -291,11 +291,25 @@
 }
 
 /* 问答记录小节顶部的操作条（导出本场问答题） */
-.sr-section-tools {
+.ws-view-history .sr-section-tools {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 6px;
 }
 
-.sr-bank-position { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-.sr-bank-select { font-size: 12px; }
+.ws-view-history .sr-bank-position {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ws-view-history .sr-section-tools .small-pill,
+.ws-view-history .sr-bank-select { height: 28px; }
+.ws-view-history .sr-bank-select { min-width: 0; font-size: 12px; }

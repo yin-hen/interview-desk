@@ -3584,11 +3584,14 @@ function categoryOptionsHtml(selectedId = '') {
 function syncQaBatchBar() {
   const count = qaSelection.size;
   const countEl = $('qaBatchCount');
-  if (countEl) countEl.textContent = count ? `已选 ${count} 题` : '未选择题目';
-  const del = $('btnDeleteSelectedQa');
-  const clear = $('btnClearQaSelection');
-  if (del) del.disabled = !count;
-  if (clear) clear.disabled = !count;
+  if (countEl) {
+    countEl.textContent = count ? `已选 ${count} 题` : '';
+    countEl.hidden = !count;
+  }
+  for (const id of ['btnDeleteSelectedQa', 'btnClearQaSelection']) {
+    const button = $(id);
+    if (button) button.hidden = button.disabled = !count;
+  }
   const all = $('qaSelectAll');
   const boxes = Array.from($('qaItemList')?.querySelectorAll('input[data-qa-select]') || []);
   if (all) {
@@ -4686,16 +4689,25 @@ function bind() {
   });
   $('qaItemList')?.addEventListener('click', async (event) => {
     const del = event.target.closest('button[data-del-qa-id]');
-    if (del) {
-      try {
-        qaSelection.delete(String(del.dataset.delQaId));
-        await window.api.deleteQaItem(del.dataset.delQaId);
-        await loadKnowledgePanel();
-        toast('已删除该条题目');
-      } catch (error) {
-        toast(`删除失败：${error.message}`);
-      }
-      return;
+    if (!del) return;
+    const id = del.dataset.delQaId;
+    const question = del.closest('.knowledge-row')?.querySelector('.knowledge-row-title')?.textContent || '';
+    const chars = Array.from(question);
+    const preview = chars.slice(0, 30).join('') + (chars.length > 30 ? '…' : '');
+    const confirmed = await confirmDialog({
+      title: '删除题目',
+      message: `确定删除「${preview}」？删除后无法恢复。`,
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await window.api.deleteQaItem(id);
+      qaSelection.delete(id);
+      await loadKnowledgePanel();
+      toast('已删除该条题目');
+    } catch (error) {
+      toast(`删除失败：${error.message}`);
     }
   });
   $('qaItemList')?.addEventListener('change', (event) => {

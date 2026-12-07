@@ -67,7 +67,7 @@ export default {
         ? [item.desc, item.summary].filter(Boolean).join(' · ')
         : '';
       deleteBtn.disabled = !item || item.builtin || item.id === 'custom';
-      updateBtn.disabled = !item || item.builtin;
+      updateBtn.disabled = deleteBtn.disabled;
       helpEl.textContent =
         `预设会一次性切换 LLM、语音识别、向量与视觉四类模型配置；切换前当前配置会自动存回当前预设（内置预设只读，不会被覆盖）。` +
         `自定义预设保存在你的用户数据目录（${presets?.path || 'model-presets.json'}），属于用户数据，不进安装包、不上传；最多 ${presets?.maxUserPresets || 12} 套。`;
@@ -139,7 +139,7 @@ export default {
 
     async function updatePreset() {
       const item = activeItem();
-      if (!item || item.builtin) return;
+      if (!item || item.builtin || item.id === 'custom') return;
       if (ctx.bridge.isSettingsDirty?.()) {
         ctx.toast('连接设置有未保存的修改：先点「保存连接设置」，再更新预设');
         return;

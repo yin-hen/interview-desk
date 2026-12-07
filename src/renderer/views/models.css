@@ -51,7 +51,9 @@
 .mp-host fieldset {
   margin: 0;
 }
-.mp-footer {
+.ws-host:has(> .ws-view-models) { --ws-host-bottom-padding: 0px; }
+
+.ws-view-models .mp-footer {
   position: sticky;
   bottom: 0;
   z-index: 2;
@@ -59,15 +61,12 @@
   align-items: center;
   gap: 10px;
   margin-top: 14px;
-  padding: 10px 0 6px;
-  border-top: 1px solid var(--line, #e6dfd8);
-  background: #faf9f5;
+  padding: 10px 0 14px;
+  border-top: 1px solid var(--line);
+  background: var(--canvas);
   box-shadow: 0 -8px 12px -10px rgba(0, 0, 0, 0.25);
 }
-[data-theme='dark'] .mp-footer {
-  background: #1f1e1c;
-}
-.mp-footer .hint.bad {
+.ws-view-models .mp-footer .hint.bad {
   color: var(--bad, #c64545);
 }
 
