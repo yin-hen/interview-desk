@@ -1,16 +1,13 @@
 // 主页：面试窗口启动（收音模式 / 画像预设 / 回答模式 / 面试场次 / 保存面试录音 + 启动按钮）。
 // 完全自包含：只依赖 ctx（见 workspace/shell.js 顶部注释）和 shared/answer-modes.mjs，不 import app.js。
 // 运行状态、向量服务、快捷键、最近记录已分别归到「模型配置」「题库」「设置」「历史」页。
-import { ANSWER_MODES, ANSWER_MODE_IDS, normalizeAnswerMode } from '../../shared/answer-modes.mjs';
+import { ANSWER_MODES, ANSWER_MODE_IDS, answerModeOptionLabel, normalizeAnswerMode } from '../../shared/answer-modes.mjs';
 
 // 与悬浮窗 captureBar 里的选项保持一致（悬浮窗已轻量化，这三项只在主页改）
 const CAPTURE_MODES = [
   ['channel', '双轨分离（系统声 + 麦克风，默认）'],
   ['single-manual', '同房间手动门控（共用一个麦克风或扬声器）'],
 ];
-
-// 回答模式下拉的顺序：推荐项排第一，其余按 shared 里的定义补齐
-const ANSWER_MODE_ORDER = ['rag-llm', 'profile-llm', 'local-recall'];
 
 function formatTime(value) {
   const date = new Date(value);
@@ -31,10 +28,6 @@ export default {
 
   mount(container, ctx) {
     const { escapeHtml } = ctx;
-    const answerModeIds = [
-      ...ANSWER_MODE_ORDER.filter((id) => ANSWER_MODES[id]),
-      ...ANSWER_MODE_IDS.filter((id) => !ANSWER_MODE_ORDER.includes(id)),
-    ];
 
     container.innerHTML = `
       <div class="home-grid">
@@ -45,6 +38,7 @@ export default {
             <span class="home-check-summary" id="homeCheckSummary"></span>
           </div>
           <div class="home-check-body" id="homeCheckBody">
+            <p class="home-check-intro" id="homeCheckIntro" hidden>第一次使用？按下面几项逐个配好就可以开始面试；点右边的链接会跳到对应页面，并标出那一页的要点。</p>
             <ul class="home-check-list" id="homeCheckList"></ul>
             <div class="home-check-actions">
               <button class="ws-btn" type="button" data-home-action="verify" id="homeBtnVerify">一键自检</button>
@@ -53,8 +47,12 @@ export default {
             </div>
           </div>
         </section>
-        <section class="home-card home-card-launch">
-          <h2>面试窗口</h2>
+        <section class="home-card home-card-launch" id="homeLaunch">
+          <div class="home-check-head" id="homeLaunchHead" role="button" tabindex="0" aria-expanded="true">
+            <span class="home-check-caret" id="homeLaunchCaret" aria-hidden="true">▾</span>
+            <h2>面试窗口</h2>
+          </div>
+          <div class="home-check-body" id="homeLaunchBody">
           <div class="home-form">
             <label class="home-field">
               <span class="home-field-label">收音模式</span>
@@ -68,8 +66,8 @@ export default {
             </label>
             <label class="home-field">
               <span class="home-field-label">回答模式</span>
-              <select id="homeAnswerMode" class="home-select">
-                ${answerModeIds.map((id) => `<option value="${id}">${escapeHtml(ANSWER_MODES[id].shortLabel)}</option>`).join('')}
+              <select id="homeAnswerMode" class="home-select" aria-describedby="homeModeHint">
+                ${ANSWER_MODE_IDS.map((id) => `<option value="${id}">${escapeHtml(answerModeOptionLabel(id))}</option>`).join('')}
               </select>
             </label>
             <label class="home-field">
@@ -97,6 +95,7 @@ export default {
             </div>
           </div>
           <p class="home-hint" id="homeModeHint"></p>
+          </div>
         </section>
       </div>
       <footer class="home-launch-footer" aria-label="面试窗口操作">
@@ -133,8 +132,12 @@ export default {
     const checkSummary = container.querySelector('#homeCheckSummary');
     const checkList = container.querySelector('#homeCheckList');
     const checkHint = container.querySelector('#homeCheckHint');
-    const verifyBtn = container.querySelector('#homeBtnVerify');
+    const checkIntro = container.querySelector('#homeCheckIntro');
     const checkStart = container.querySelector('#homeCheckStart');
+    const verifyBtn = container.querySelector('#homeBtnVerify');
+    const launchHead = container.querySelector('#homeLaunchHead');
+    const launchBody = container.querySelector('#homeLaunchBody');
+    const launchCaret = container.querySelector('#homeLaunchCaret');
     const launchSummary = container.querySelector('#homeLaunchSummary');
 
     let candidateSignature = '';
@@ -223,9 +226,8 @@ export default {
       }
 
       const mode = normalizeAnswerMode(config.llm?.answerMode);
-      if (force || document.activeElement !== answerSel) answerSel.value = mode;
-      const spec = ANSWER_MODES[mode];
-      modeHint.textContent = spec ? `${spec.label}：${spec.description}` : '';
+      answerSel.value = mode;
+      modeHint.textContent = ANSWER_MODES[mode].description;
 
       // 录音保留：总开关关掉时只显示开关本身；打开后才显示三项（各自独立，未勾选的音源在录音结束后删除）
       const recording = config.recording || {};
@@ -264,6 +266,34 @@ export default {
       }
     }
 
+    const LAUNCH_OPEN_KEY = 'interview-assistant.home.launch.open';
+    let launchOpen = (() => {
+      try {
+        const saved = localStorage.getItem(LAUNCH_OPEN_KEY);
+        return saved === null ? true : saved === '1';
+      } catch {
+        return true;
+      }
+    })();
+
+    function saveLaunchOpen(open) {
+      launchOpen = open;
+      try {
+        localStorage.setItem(LAUNCH_OPEN_KEY, open ? '1' : '0');
+      } catch {
+        /* 无痕模式下忽略 */
+      }
+    }
+
+    function renderLaunchHead() {
+      if (!launchHead || !launchBody) return;
+      launchBody.hidden = !launchOpen;
+      launchHead.setAttribute('aria-expanded', String(launchOpen));
+      launchCaret.textContent = launchOpen ? '▾' : '▸';
+    }
+
+    answerSel.addEventListener('workspace:reveal', () => revealInLaunch('#homeAnswerMode'));
+
     function renderLaunchSummary(state) {
       const current = currentSessionInfo(state);
       const choice = sessionChoice || sessionSel?.value || 'current';
@@ -293,6 +323,7 @@ export default {
       const asr = config.asr || {};
       const candidate = config.candidate || {};
       const recording = config.recording || {};
+      const keepOn = recording.keepEnabled !== false;
       const services = verifyResult?.status || state?.services || {};
       const preset = (candidate.presets || []).find((item) => item.id === candidate.activePresetId);
       const asrOk = services?.asr?.ok;
@@ -306,8 +337,11 @@ export default {
           detail: llm.baseUrl
             ? `${llm.model || '未指定模型'} · ${llm.hasApiKey ? '已填 API Key' : '未填 API Key'}`
             : '未配置接口地址',
+          why: '负责把召回内容润色成答案；不填也能用「纯本地召回」模式作答。',
           action: 'models',
           actionLabel: '去配置',
+          actionLabelOk: llmOk === false ? '' : '更改',
+          note: 'mp-page-tips',
         },
         {
           id: 'asr',
@@ -316,8 +350,11 @@ export default {
           detail: asr.url
             ? `${asr.model || '未指定模型'} · ${asr.hasApiKey ? '已填 API Key' : '未填 Key（本地服务可留空）'}`
             : '未配置接口地址',
+          why: '把面试官和你的发言转成文字；本地服务不需要 Key。',
           action: 'models',
           actionLabel: '去配置',
+          actionLabelOk: asrOk === false ? '' : '更改',
+          note: 'mp-page-tips',
         },
         {
           id: 'verify',
@@ -328,6 +365,7 @@ export default {
             asrOk === undefined && llmOk === undefined
               ? '尚未检测：点「一键自检」验证语音识别与大模型'
               : `语音识别 ${asrOk ? '正常' : '异常'} · 大模型 ${llmOk ? '正常' : '异常'}`,
+          why: '确认上面两项真的连得上，避免面试中才发现没配好。',
           action: '',
           actionLabel: '',
         },
@@ -339,8 +377,11 @@ export default {
           detail: preset
             ? `${preset.name}${preset.role ? ` · ${preset.role}` : ''}`
             : '未启用：答案不会针对简历与岗位',
+          why: '让答案贴合你的简历和目标岗位，而不是泛泛而谈。',
           action: 'settings',
           actionLabel: '去选择',
+          tab: 'models',
+          note: 'settings-profile-tips',
         },
         {
           id: 'knowledge',
@@ -348,22 +389,50 @@ export default {
           warn: !stats || (stats.qaCount === 0 && stats.docCount === 0),
           label: '题库与文档',
           detail: stats ? `${stats.qaCount} 道高频题 · ${stats.docCount} 份文档` : '正在读取…',
+          why: '面试时优先从题库和文档召回原文，回答更准也更快。',
           action: 'bank',
           actionLabel: '去题库',
+          note: 'bank-intro',
         },
         {
           id: 'recording',
           ok: true,
           label: '录音',
-          detail:
-            recording.keepEnabled !== false
-              ? '已开启：面试会录音并按勾选保存'
-              : '未开启：面试不会录音，也不保存音频',
-          action: 'settings',
-          actionLabel: '清理设置',
+          detail: keepOn
+            ? '已开启：面试会录音并按勾选保存'
+            : '未开启：面试不会录音，也不保存音频',
+          why: '开关决定面试是否录音；三项勾选决定保存哪几轨。',
+          action: '',
+          actionLabel: '',
+          // 未开启时引导到本页下方的录音开关（只定位高亮，不替用户打开）
+          scroll: keepOn ? '' : 'homeKeep',
+          scrollLabel: '去打开',
         },
       ];
       return rows;
+    }
+
+    // 把本页某个区域滚到视野中间并高亮一下（只引导视线，不替用户操作）
+    function flashElement(el, { scroll = true } = {}) {
+      if (!el) return false;
+      if (scroll) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.classList.remove('note-flash');
+      void el.offsetWidth; // 重新触发一次动画
+      el.classList.add('note-flash');
+      setTimeout(() => el.classList.remove('note-flash'), 2600);
+      return true;
+    }
+
+    // 「去打开」指向卡片里的录音设置：收起时先临时展开再定位高亮。
+    // 只改内存里的 launchOpen，不写 localStorage，保留用户保存的「收起」偏好。
+    function revealInLaunch(selector) {
+      const target = container.querySelector(selector);
+      if (!target) return false;
+      if (launchBody && launchBody.hidden) {
+        launchOpen = true;
+        renderLaunchHead();
+      }
+      return flashElement(target);
     }
 
     function renderCheck(state) {
@@ -383,20 +452,27 @@ export default {
             <span class="home-check-dot" aria-hidden="true"></span>
             <span class="home-check-label">${escapeHtml(row.label)}</span>
             <span class="home-check-detail">${escapeHtml(row.detail)}</span>
-            ${row.action ? `<button class="link" type="button" data-check-goto="${row.action}">${escapeHtml(row.actionLabel)}</button>` : ''}
+            ${row.action ? `<button class="link" type="button" data-check-goto="${row.action}"${row.tab ? ` data-check-tab="${row.tab}"` : ''}${row.note ? ` data-check-note="${row.note}"` : ''}>${escapeHtml(row.ok && row.actionLabelOk ? row.actionLabelOk : row.actionLabel)}</button>` : ''}
+            ${row.scroll ? `<button class="link" type="button" data-check-scroll="${row.scroll}">${escapeHtml(row.scrollLabel)}</button>` : ''}
+            ${row.why ? `<span class="home-check-why">${escapeHtml(row.why)}</span>` : ''}
           </li>`,
         )
         .join('');
       const firstRun = !state?.config?.llm?.hasApiKey;
+      if (checkIntro) checkIntro.hidden = !firstRun;
+      const verifyOk = verifyResult?.status?.asr?.ok === true && verifyResult?.status?.llm?.ok === true;
+      if (checkStart) checkStart.hidden = !verifyOk;
       const open = checkOpen === null ? firstRun : checkOpen;
       checkBody.hidden = !open;
       checkHead.setAttribute('aria-expanded', String(open));
       checkCaret.textContent = open ? '▾' : '▸';
-      checkHint.textContent = firstRun
-        ? '首次使用：先在「模型配置」填好大模型 API Key，再回来点「一键自检」。'
-        : verifyResult
-          ? `上次自检：${formatTime(verifyResult.at)}`
-          : '';
+      checkHint.textContent = verifyOk
+        ? '自检通过：下一步可以点下方的「启动面试窗口」开始面试。'
+        : firstRun
+          ? '首次使用：先在「模型配置」填好大模型 API Key，再回来点「一键自检」。'
+          : verifyResult
+            ? `上次自检：${formatTime(verifyResult.at)}`
+            : '';
     }
 
     async function runVerify() {
@@ -408,7 +484,6 @@ export default {
         const status = await ctx.api.verifyServices();
         verifyResult = { at: Date.now(), status };
         const ok = Boolean(status?.asr?.ok) && Boolean(status?.llm?.ok);
-        checkStart.hidden = !ok;
         ctx.toast(ok ? '自检通过：语音识别与大模型均可用' : '自检发现问题，详见「面试前检查」');
       } catch (error) {
         ctx.toast(`自检失败：${error.message}`);
@@ -425,6 +500,7 @@ export default {
       renderControls(state);
       renderSessionOptions(state);
       renderCheck(state);
+      renderLaunchHead();
     }
 
     function currentSessionInfo(state) {
@@ -614,6 +690,7 @@ export default {
     answerSel.addEventListener('change', () => {
       renderLaunchSummary(ctx.getState());
       const answerMode = normalizeAnswerMode(answerSel.value);
+      modeHint.textContent = ANSWER_MODES[answerMode].description;
       void savePatch(
         { llm: { answerMode } },
         `已切换：${ANSWER_MODES[answerMode]?.shortLabel || answerMode}`,
@@ -718,22 +795,33 @@ export default {
         void runAction(action).catch((error) => ctx.toast(`操作失败：${error.message}`));
         return;
       }
-      if (event.target.closest('[data-check-start]')) {
-        startBtn.focus({ preventScroll: true });
-        startBtn.classList.remove('note-flash');
-        void startBtn.offsetWidth;
-        startBtn.classList.add('note-flash');
-        setTimeout(() => startBtn.classList.remove('note-flash'), 2600);
+      const scrollButton = event.target.closest('[data-check-scroll]');
+      if (scrollButton) {
+        revealInLaunch('.home-keep');
         return;
       }
-      const goto = event.target.closest('[data-check-goto]')?.dataset.checkGoto;
-      if (goto) {
-        ctx.navigate(goto);
+      const startButton = event.target.closest('[data-check-start]');
+      if (startButton) {
+        startBtn.focus({ preventScroll: true });
+        flashElement(startBtn, { scroll: false });
+        return;
+      }
+      const gotoButton = event.target.closest('[data-check-goto]');
+      if (gotoButton) {
+        ctx.navigate(gotoButton.dataset.checkGoto, {
+          tab: gotoButton.dataset.checkTab || '',
+          note: gotoButton.dataset.checkNote || '',
+        });
         return;
       }
       const homeGoto = event.target.closest('[data-home-goto]')?.dataset.homeGoto;
       if (homeGoto) {
         ctx.navigate(homeGoto);
+        return;
+      }
+      if (event.target.closest('#homeLaunchHead')) {
+        saveLaunchOpen(launchBody.hidden);
+        renderLaunchHead();
         return;
       }
       if (event.target.closest('#homeCheckHead')) {
@@ -747,6 +835,13 @@ export default {
       event.preventDefault();
       saveCheckOpen(checkBody.hidden);
       renderCheck(ctx.getState());
+    });
+
+    launchHead?.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      saveLaunchOpen(launchBody.hidden);
+      renderLaunchHead();
     });
 
     const offState = ctx.onState(renderAll);

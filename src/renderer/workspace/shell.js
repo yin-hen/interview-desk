@@ -23,6 +23,7 @@
 //   ctx.escapeHtml(value)    HTML 转义
 //   ctx.navItems             导航配置（只读）
 import { NAV_ITEMS } from './nav.js';
+import { dismissedNotes, flashNote, reopenNotes } from '../views/dismissible.js';
 
 const LAST_VIEW_KEY = 'interview-assistant.workspace.view';
 const SHELL_STYLE = 'workspace/shell.css';
@@ -87,7 +88,10 @@ export async function mountWorkspace({ bridge = {}, initialView = '' } = {}) {
     </aside>
     <main class="ws-main">
       <header class="ws-head">
-        <h1 class="ws-title" id="wsTitle"></h1>
+        <div class="ws-title-row">
+          <h1 class="ws-title" id="wsTitle" tabindex="-1"></h1>
+          <button class="link ws-notes-button" id="wsReopenNotes" type="button" aria-controls="wsHost" hidden>ⓘ 说明</button>
+        </div>
         <p class="ws-desc" id="wsDesc"></p>
       </header>
       <div class="ws-alert-slot" id="wsAlertSlot"></div>
@@ -100,6 +104,18 @@ export async function mountWorkspace({ bridge = {}, initialView = '' } = {}) {
   const host = root.querySelector('#wsHost');
   const titleEl = root.querySelector('#wsTitle');
   const descEl = root.querySelector('#wsDesc');
+  const notesButton = root.querySelector('#wsReopenNotes');
+  const syncNotesButton = () => { notesButton.hidden = dismissedNotes(host).length === 0; };
+  host.addEventListener('notes:change', (event) => {
+    syncNotesButton();
+    if (event.target.matches('[data-note-id][hidden]')) notesButton.focus({ preventScroll: true });
+  });
+  notesButton.addEventListener('click', () => {
+    const note = reopenNotes(host);
+    if (!note) return;
+    flashNote(host, note.dataset.noteId);
+    note.querySelector('.note-close')?.focus({ preventScroll: true });
+  });
 
   bridge.adoptGlobals?.({
     alertSlot: root.querySelector('#wsAlertSlot'),
@@ -134,7 +150,7 @@ export async function mountWorkspace({ bridge = {}, initialView = '' } = {}) {
       if (latestState) handler(latestState);
       return () => stateListeners.delete(handler);
     },
-    navigate: (id) => navigate(id),
+    navigate: (id, options) => navigate(id, options),
     toast: (message) => bridge.toast?.(message),
     openOverlay: () => window.api.focusOverlay?.(),
     closeWorkspace: () => window.api.closeWorkspace?.(),
@@ -169,11 +185,15 @@ export async function mountWorkspace({ bridge = {}, initialView = '' } = {}) {
     }
   }
 
-  async function switchView(id) {
+  async function switchView(id, options = {}) {
     const item = NAV_ITEMS.find((entry) => entry.id === id) || NAV_ITEMS[0];
-    if (current?.id === item.id) return;
+    if (current?.id === item.id) {
+      applyFocus(host, options);
+      return;
+    }
     await teardown();
     host.replaceChildren();
+    syncNotesButton();
     updateNav(item.id);
 
     let view;
@@ -199,6 +219,8 @@ export async function mountWorkspace({ bridge = {}, initialView = '' } = {}) {
       container.replaceChildren(errorPanel(`页面「${item.title}」渲染失败`, error));
       console.error('[workspace] view mount failed', item.id, error);
     }
+    syncNotesButton();
+    applyFocus(container, options);
     try {
       localStorage.setItem(LAST_VIEW_KEY, item.id);
     } catch {
@@ -206,9 +228,33 @@ export async function mountWorkspace({ bridge = {}, initialView = '' } = {}) {
     }
   }
 
-  function navigate(id) {
+  // 从主页「面试前检查」跳转时：点开设置页对应页签，并定位到那一页的「本页要点」
+  function applyFocus(container, options = {}) {
+    const tab = String(options?.tab || '');
+    const note = String(options?.note || '');
+    const focus = String(options?.focus || '');
+    if (focus) {
+      const target = container.querySelector(`#${CSS.escape(focus)}`);
+      target?.dispatchEvent(new Event('workspace:reveal'));
+      target?.focus();
+    }
+    if (!tab && !note) return;
+    const run = () => {
+      if (!container.isConnected) return;
+      if (tab) {
+        const button = container.querySelector(`.settings-tab[data-tab-target="${tab}"]`);
+        if (button && !button.classList.contains('active')) button.click();
+      }
+      if (note) flashNote(container, note);
+    };
+    run();
+    // 设置页挂载后会异步补渲染（openSettings 里的 populate / load*），再确认一次
+    setTimeout(run, 240);
+  }
+
+  function navigate(id, options = {}) {
     queue = queue
-      .then(() => switchView(id))
+      .then(() => switchView(id, options))
       .catch((error) => console.error('[workspace] navigate failed', error));
     return queue;
   }

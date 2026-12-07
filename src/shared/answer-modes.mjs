@@ -3,7 +3,6 @@ export const DEFAULT_ANSWER_MODE = 'rag-llm';
 export const ANSWER_MODES = {
   'profile-llm': {
     id: 'profile-llm',
-    label: '模式一：仅简历上下文 + LLM',
     shortLabel: '仅简历LLM',
     description: '只携带个人简历、目标 JD 与会话历史直接由大模型作答，不检索本地题库或文档。',
     usesKnowledgeRecall: false,
@@ -12,7 +11,6 @@ export const ANSWER_MODES = {
   },
   'local-recall': {
     id: 'local-recall',
-    label: '模式二：纯本地混合检索召回',
     shortLabel: '纯本地召回',
     description: '使用本地题库和 BM25 检索原文，仅在向量服务位于本机时使用混合检索。截图使用 Windows OCR。',
     usesKnowledgeRecall: true,
@@ -21,7 +19,6 @@ export const ANSWER_MODES = {
   },
   'rag-llm': {
     id: 'rag-llm',
-    label: '模式三：召回 + 大模型润色（推荐）',
     shortLabel: '召回+润色',
     description:
       '先在召回小框秒级展示本地完整召回片段，再交由大模型结合简历润色；网络波动时自动用召回原文兜底。',
@@ -31,7 +28,12 @@ export const ANSWER_MODES = {
   },
 };
 
-export const ANSWER_MODE_IDS = Object.keys(ANSWER_MODES);
+export const ANSWER_MODE_IDS = [DEFAULT_ANSWER_MODE, ...Object.keys(ANSWER_MODES).filter((id) => id !== DEFAULT_ANSWER_MODE)];
+
+export function answerModeOptionLabel(id) {
+  const mode = normalizeAnswerMode(id);
+  return ANSWER_MODES[mode].shortLabel + (mode === DEFAULT_ANSWER_MODE ? '（推荐）' : '');
+}
 
 export function normalizeAnswerMode(value) {
   const key = String(value || '').trim().toLowerCase();

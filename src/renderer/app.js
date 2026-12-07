@@ -12,7 +12,9 @@ import {
   formatStageTimingSummary,
 } from '../shared/latency-metrics.mjs';
 import {
+  ANSWER_MODE_IDS,
   ANSWER_MODES,
+  answerModeOptionLabel,
   formatRecallFallbackMarkdown,
   normalizeAnswerMode,
 } from '../shared/answer-modes.mjs';
@@ -120,6 +122,8 @@ let answerBuffer = '';
 let lastAskedQuestion = '';
 let pendingTranscriptItem = null;
 let bankAddedAnswerId = 0;
+const restoredEntriesByRow = new WeakMap();
+const savedRestoredRows = new WeakSet();
 let visionContext = null;
 const partialItemsBySource = new Map();
 const lastFinalUtteranceBySource = new Map();
@@ -1104,13 +1108,17 @@ function syncAddToBankButton() {
   const qaHit = Boolean(activeRecallContext?.qaMatch);
   const question = currentAnswerQuestion();
   const hasAnswer = Boolean(String(answerBuffer || '').trim());
-  button.hidden =
-    streaming || qaHit || !question || !hasAnswer || bankAddedAnswerId === activeAnswerId;
+  const alreadyAdded = activeAnswerId
+    ? bankAddedAnswerId === activeAnswerId
+    : savedRestoredRows.has(els.transcript.querySelector('.qitem.current'));
+  button.hidden = streaming || qaHit || !question || !hasAnswer || alreadyAdded;
 }
 
 function openAddToBankDialog() {
   const question = currentAnswerQuestion();
   const answer = String(answerBuffer || '').trim();
+  const answerId = activeAnswerId;
+  const restoredRow = answerId ? null : els.transcript.querySelector('.qitem.current');
   if (!question || !answer) {
     toast('没有可加入题库的问答');
     return;
@@ -1166,7 +1174,8 @@ function openAddToBankDialog() {
         positionId: dialog.querySelector('#bankAddPosition')?.value || '',
       })
       .then(() => {
-        bankAddedAnswerId = activeAnswerId;
+        if (answerId && answerId === activeAnswerId) bankAddedAnswerId = answerId;
+        if (restoredRow) savedRestoredRows.add(restoredRow);
         const positionId = dialog.querySelector('#bankAddPosition')?.value || '';
         const positionName = presets.find((item) => String(item.id) === String(positionId))?.name || '';
         toast(positionName ? `已加入高频题库（仅「${positionName}」预设生效）` : '已加入高频题库');
@@ -1207,6 +1216,7 @@ async function copyToClipboard(text, message = '已复制到剪贴板') {
 
 function applyState(next) {
   const stoppedAudio = state?.audio?.active && !next.audio?.active;
+  const answerModeChanged = state?.config?.llm?.answerMode !== next.config?.llm?.answerMode;
   state = next;
   if (stoppedAudio && !els.historyModal?.hidden) void loadRecordings();
   renderIdleHint();
@@ -1327,23 +1337,21 @@ function applyState(next) {
   if (next.config) {
     applyTheme(next.config.window?.theme);
     renderNetworkHint(next.config);
-    renderAnswerModeSelect(next.config);
+    renderAnswerModeSelect(next.config, answerModeChanged);
     renderCandidateSelect(next.config);
     renderLiteSummary(next.config);
   }
   if (!els.historyModal?.hidden) renderHistoryObserver();
 }
 
-function renderAnswerModeSelect(config) {
+function renderAnswerModeSelect(config, modeChanged) {
   const mode = normalizeAnswerMode(config?.llm?.answerMode);
-  const spec = ANSWER_MODES[mode];
-  if (els.answerModeSelect) {
-    els.answerModeSelect.value = mode;
-    els.answerModeSelect.title = spec ? `${spec.label}：${spec.description}` : '选择回答模式';
-  }
-  const settingsSelect = $('llmAnswerMode');
-  if (settingsSelect && els.settings?.hidden) {
-    settingsSelect.value = mode;
+  els.answerModeSelect.value = mode;
+  els.answerModeSelect.title = ANSWER_MODES[mode].description;
+  $('settingsAnswerModeValue').value = answerModeOptionLabel(mode);
+  if (WORKSPACE_MODE || modeChanged || els.settings.hidden) {
+    $('llmAnswerMode').value = mode;
+    $('llmAnswerModeHelp').textContent = ANSWER_MODES[mode].description;
   }
 }
 
@@ -1649,7 +1657,7 @@ function renderAnswerKnowledgeMeta(meta = {}, { phase = 'done', errorMessage = '
       els.answerKnowledgeBadge.className = 'knowledge-badge local-recall';
       els.answerKnowledgeBadge.title = '当前为纯本地召回模式，知识库暂未检索到匹配片段';
     } else if (knowledgeMode === 'profile-only') {
-      els.answerKnowledgeBadge.textContent = '模式一 · 仅简历 + LLM';
+      els.answerKnowledgeBadge.textContent = ANSWER_MODES['profile-llm'].shortLabel;
       els.answerKnowledgeBadge.className = 'knowledge-badge profile-only';
       els.answerKnowledgeBadge.title = '仅使用候选人简历/岗位画像与对话上下文作答，未查本地文档';
     } else if (ragDegraded && !sources.length) {
@@ -1742,6 +1750,30 @@ function renderAnswerKnowledgeMeta(meta = {}, { phase = 'done', errorMessage = '
   }
 }
 
+function showRestoredAnswer(row, entry, hint = '历史载入') {
+  streaming = false;
+  activeAnswerId = 0;
+  lastAskedQuestion = String(entry.question || '');
+  answerBuffer = String(entry.answer || entry.message || '');
+  visionContext = null;
+  $('btnVisionSource').hidden = true;
+  closeVisionModal();
+  renderAnswerKnowledgeMeta();
+  markCurrentTranscriptItem(row);
+  els.answerHint.textContent = hint;
+  els.answerHint.removeAttribute('title');
+  if (answerBuffer) renderAnswer(answerBuffer);
+  else els.answer.innerHTML = '<p class="empty">该问题没有保存答案</p>';
+  scrollAnswerTo(0);
+  syncAnswerControls();
+}
+
+function addRestoredTranscript(entry) {
+  const row = addTranscript(String(entry.question), 0, { history: true, historyAt: entry.at || '' });
+  restoredEntriesByRow.set(row, entry);
+  return row;
+}
+
 // 主进程恢复/切换场次后回放：mode = session（本场历史）/ new（全新场次）/ ephemeral（临时窗口）
 function renderRestoredConversation({ mode = 'session', session = null, entries = [] } = {}) {
   const list = Array.isArray(entries) ? entries.filter((item) => item && item.question) : [];
@@ -1764,17 +1796,12 @@ function renderRestoredConversation({ mode = 'session', session = null, entries 
         : '<p class="empty">本场暂无问答</p>';
   } else {
     for (const item of list) {
-      addTranscript(String(item.question), 0, { history: true, historyAt: item.at || '' });
+      addRestoredTranscript(item);
     }
   }
   const latest = list[list.length - 1];
-  if (latest && latest.answer) {
-    answerBuffer = String(latest.answer);
-    lastAskedQuestion = String(latest.question);
-    markCurrentTranscriptItem(els.transcript.lastElementChild);
-    els.answerHint.textContent = `历史载入 · 共 ${list.length} 轮`;
-    renderAnswer(answerBuffer);
-    scrollAnswerTo(0);
+  if (latest) {
+    showRestoredAnswer(els.transcript.lastElementChild, latest, `历史载入 · 共 ${list.length} 轮`);
   } else {
     els.answerHint.textContent = '';
     renderAnswerKnowledgeMeta();
@@ -2090,7 +2117,7 @@ function renderRecordingList(sessions = []) {
           </div>
           <div class="actions">
             ${buttons}
-            <button class="link" data-act="delete" data-base="${escapeHtml(session.base)}" type="button">删除</button>
+            <button class="link row-delete" data-act="delete" data-base="${escapeHtml(session.base)}" type="button">删除</button>
           </div>
         </div>`;
     })
@@ -2736,9 +2763,9 @@ async function showHistoryDetail(id) {
         const pct = entry.qaMatch?.score ? `（匹配度 ${Math.round(entry.qaMatch.score * 100)}%）` : '';
         parts.push(`<strong>高频题库直出</strong>${pct}`);
       } else if (entry.knowledgeMode === 'local-recall') {
-        parts.push('<strong>纯本地混合检索召回</strong>');
+        parts.push(`<strong>${ANSWER_MODES['local-recall'].shortLabel}</strong>`);
       } else if (entry.knowledgeMode === 'profile-only') {
-        parts.push('仅简历上下文 + LLM');
+        parts.push(ANSWER_MODES['profile-llm'].shortLabel);
       } else if (entry.qaMatch) {
         parts.push(`题库参考（${Math.round(Number(entry.qaMatch.score || 0) * 100)}%）`);
       }
@@ -2836,19 +2863,10 @@ async function loadSelectedHistoryToMain() {
     const { entry } = res;
     clearPartialTranscript();
     els.transcript.innerHTML = '';
-    lastAskedQuestion = entry.question || '';
     pendingTranscriptItem = null;
-    if (entry.question) {
-      markCurrentTranscriptItem(addTranscript(entry.question, 0));
-    } else {
-      els.transcript.innerHTML = '<p class="empty">已载入历史回答</p>';
-    }
-    streaming = false;
-    activeAnswerId = 0;
-    answerBuffer = entry.answer || entry.message || '';
-    els.answerHint.textContent = '历史载入';
-    syncAnswerControls();
-    renderAnswer(answerBuffer);
+    const row = entry.question ? addRestoredTranscript(entry) : null;
+    if (!row) els.transcript.innerHTML = '<p class="empty">已载入历史回答</p>';
+    showRestoredAnswer(row, entry);
     closeHistory();
     els.question.focus();
     toast('已载入到主面板，可直接继续追问');
@@ -3050,7 +3068,10 @@ function renderTranscriptItemContent(
     '<button class="qitem-btn" data-action="ask" type="button" title="直接向 LLM 提问这句">作答</button>' +
     '<button class="qitem-btn append" data-action="append" type="button" title="拼接到下方输入框">+拼接</button>' +
     '</span>';
-  p.innerHTML = `${escapeHtml(text)}${historyTag}${sourceTag}${mergingTag}${mergedTag}${filteredTag}${elapsedTag}${actions}`;
+  const question = history
+    ? `<button class="qitem-history-question" type="button" title="查看历史答案">${escapeHtml(text)}</button>`
+    : escapeHtml(text);
+  p.innerHTML = `${question}${historyTag}${sourceTag}${mergingTag}${mergedTag}${filteredTag}${elapsedTag}${actions}`;
 }
 
 function addTranscript(text, elapsedMs, options = {}) {
@@ -3448,7 +3469,7 @@ function populateSettingsForm(cfg) {
   $('llmApiKey').value = '';
   setKeyStatus('llm', cfg);
   $('llmModel').value = cfg.llm.model;
-  if ($('llmAnswerMode')) $('llmAnswerMode').value = normalizeAnswerMode(cfg.llm.answerMode);
+  renderAnswerModeSelect(cfg, true);
   $('llmAnswerTemplate').value = cfg.llm.answerTemplate || 'auto';
   $('llmAuto').checked = Boolean(cfg.llm.autoAnswer);
   $('llmOnlyQuestions').checked = cfg.llm.answerOnlyQuestions !== false;
@@ -3730,7 +3751,7 @@ function renderKnowledgeSnapshot(snapshot) {
                 <div class="knowledge-row-title">${escapeHtml(item.question)}</div>
                 <div class="knowledge-row-meta">${escapeHtml(posName(item.positionId))} · ${escapeHtml(item.sourceName || '题库')} · ${escapeHtml(clippedAns)}</div>
               </div>
-              <button class="link danger" type="button" data-del-qa-id="${escapeHtml(item.id)}">删除</button>
+              <button class="link row-delete" type="button" data-del-qa-id="${escapeHtml(item.id)}">删除</button>
             </div>
           `;
         })
@@ -3782,7 +3803,7 @@ function renderKnowledgeSnapshot(snapshot) {
                 <button class="link" type="button" data-rag-act="open" data-rag-id="${id}"${openAttr}>打开原文件</button>
                 <button class="link" type="button" data-rag-act="meta" data-rag-id="${id}">更改预设</button>
                 <button class="link" type="button" data-rag-act="replace" data-rag-id="${id}">更新</button>
-                <button class="link danger" type="button" data-del-rag-id="${id}">删除</button>
+                <button class="link row-delete" type="button" data-del-rag-id="${id}">删除</button>
               </div>
             </div>
           `;
@@ -3937,7 +3958,7 @@ async function saveSettingsFromUi({ closeAfter = true } = {}) {
   const llmPatch = {
     baseUrl: $('llmBaseUrl').value.trim(),
     model: $('llmModel').value.trim(),
-    answerMode: normalizeAnswerMode($('llmAnswerMode')?.value || state?.config?.llm?.answerMode),
+    ...(!WORKSPACE_MODE && { answerMode: normalizeAnswerMode($('llmAnswerMode').value) }),
     answerTemplate: $('llmAnswerTemplate').value,
     autoAnswer: $('llmAuto').checked,
     answerOnlyQuestions: $('llmOnlyQuestions').checked,
@@ -4169,6 +4190,13 @@ function markKeyForClear(service) {
 }
 
 function bind() {
+  const answerModeOptions = ANSWER_MODE_IDS.map((id) => `<option value="${id}">${escapeHtml(answerModeOptionLabel(id))}</option>`).join('');
+  for (const select of [els.answerModeSelect, $('llmAnswerMode'), $('ovAnswerMode')]) {
+    if (select) select.innerHTML = answerModeOptions;
+  }
+  $('llmAnswerMode').addEventListener('change', (event) => {
+    $('llmAnswerModeHelp').textContent = ANSWER_MODES[normalizeAnswerMode(event.target.value)].description;
+  });
   $('btnPin').onclick = () => window.api.setFlags({ alwaysOnTop: !state.window.alwaysOnTop });
   $('btnShield').onclick = () =>
     window.api.setFlags({ contentProtection: !state.window.contentProtection });
@@ -4363,12 +4391,14 @@ function bind() {
   }
   els.answerModeSelect?.addEventListener('change', async () => {
     const answerMode = normalizeAnswerMode(els.answerModeSelect.value);
-    if (state?.config?.llm) state.config.llm.answerMode = answerMode;
-    const settingsSelect = $('llmAnswerMode');
-    if (settingsSelect) settingsSelect.value = answerMode;
-    await window.api.saveConfig({ llm: { answerMode } });
-    const spec = ANSWER_MODES[answerMode];
-    toast(`已切换：${spec?.label || answerMode}`);
+    try {
+      await window.api.saveConfig({ llm: { answerMode } });
+      toast(`已切换：${ANSWER_MODES[answerMode].shortLabel}`);
+    } catch (error) {
+      renderAnswerModeSelect(state?.config, true);
+      syncOverlaySettings();
+      toast(`切换失败：${error.message}`);
+    }
   });
   $('audioCaptureMode')?.addEventListener('change', async () => {
     const previousMode = state?.config?.audio?.captureMode === 'single-manual' ? 'single-manual' : 'channel';
@@ -5190,6 +5220,17 @@ function bind() {
   }
   $('btnClear').onclick = () => void window.api.clearConversation();
   els.transcript.addEventListener('click', (event) => {
+    const historyQuestion = event.target.closest('.qitem-history-question');
+    if (historyQuestion) {
+      if (streaming || pendingTranscriptItem) {
+        toast('作答结束后可查看历史答案');
+        return;
+      }
+      const row = historyQuestion.closest('.qitem');
+      const entry = restoredEntriesByRow.get(row);
+      if (entry) showRestoredAnswer(row, entry);
+      return;
+    }
     const button = event.target.closest('.qitem-btn');
     if (!button) return;
     const item = button.closest('.qitem');
@@ -5594,7 +5635,7 @@ function subscribe() {
     pendingTranscriptItem = null;
     const matchesQuestion = (item) => item?.dataset.text?.trim() === asked;
     const transcriptItem = asked && (
-      (payload?.source === 'manual' && pending?.isConnected && matchesQuestion(pending) ? pending : null) ||
+      (payload?.source === 'manual' && pending?.isConnected && !restoredEntriesByRow.has(pending) && matchesQuestion(pending) ? pending : null) ||
       Array.from(els.transcript.querySelectorAll('.qitem[data-text]:not(.history)')).findLast((item) =>
         matchesQuestion(item) && (!payload?.audioChannel || item.dataset.source === payload.audioChannel),
       ) || addTranscript(asked, 0)
@@ -5941,11 +5982,112 @@ function createWorkspaceBridge() {
   };
 }
 
+// 悬浮窗「面试设置」面板：三个模式复用已有隐藏控件的 change 处理器（不重复保存逻辑），只多一个录音开关
+function syncOverlaySettings() {
+  if (WORKSPACE_MODE) return;
+  const panel = $('overlaySettings');
+  if (!panel) return;
+  const cfg = state?.config || {};
+  const capture = $('ovCaptureMode');
+  const captureMode = state?.audio?.captureMode || cfg.audio?.captureMode;
+  if (capture && document.activeElement !== capture) {
+    capture.value = captureMode === 'single-manual' ? 'single-manual' : 'channel';
+  }
+  const answer = $('ovAnswerMode');
+  if (answer) {
+    const mode = normalizeAnswerMode(cfg.llm?.answerMode);
+    answer.value = mode;
+    $('ovAnswerModeHelp').textContent = ANSWER_MODES[mode].description;
+  }
+  const candidate = $('ovCandidate');
+  const source = els.candidateSelect;
+  if (candidate && source) {
+    if (candidate.dataset.sig !== source.innerHTML) {
+      candidate.innerHTML = source.innerHTML;
+      candidate.dataset.sig = source.innerHTML;
+    }
+    if (document.activeElement !== candidate) candidate.value = source.value;
+  }
+  const keep = $('ovKeepRecording');
+  if (keep && document.activeElement !== keep) keep.checked = cfg.recording?.keepEnabled !== false;
+  const title = $('ovSessionTitle');
+  if (title) {
+    const session = state?.session || {};
+    title.textContent = session.ephemeral
+      ? `临时 · ${session.title || ''}`
+      : session.title || '（尚未开始）';
+    title.title = title.textContent;
+  }
+}
+
+function setOverlaySettingsOpen(open) {
+  const panel = $('overlaySettings');
+  const button = $('btnOverlaySettings');
+  if (!panel || !button) return;
+  panel.hidden = !open;
+  button.setAttribute('aria-expanded', String(open));
+  button.classList.toggle('on', open);
+  if (open) syncOverlaySettings();
+}
+
+function bindOverlaySettings() {
+  if (WORKSPACE_MODE) return;
+  const button = $('btnOverlaySettings');
+  const panel = $('overlaySettings');
+  if (!button || !panel) return;
+  button.addEventListener('click', () => setOverlaySettingsOpen(panel.hidden));
+  $('btnCloseOverlaySettings')?.addEventListener('click', () => setOverlaySettingsOpen(false));
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== 'Escape' || panel.hidden) return;
+      event.stopPropagation();
+      setOverlaySettingsOpen(false);
+    },
+    true,
+  );
+  document.addEventListener('click', (event) => {
+    if (panel.hidden) return;
+    if (panel.contains(event.target) || button.contains(event.target)) return;
+    setOverlaySettingsOpen(false);
+  });
+  const forward = (fromId, target) => {
+    $(fromId)?.addEventListener('change', () => {
+      if (!target) return;
+      target.value = $(fromId).value;
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  };
+  forward('ovCaptureMode', $('audioCaptureMode'));
+  forward('ovAnswerMode', els.answerModeSelect);
+  forward('ovCandidate', els.candidateSelect);
+  $('ovKeepRecording')?.addEventListener('change', async () => {
+    const keepEnabled = $('ovKeepRecording').checked;
+    if (state?.config?.recording) state.config.recording.keepEnabled = keepEnabled;
+    try {
+      const res = await window.api.saveConfig({ recording: { keepEnabled } });
+      if (res?.config && state) state.config = res.config;
+      toast(keepEnabled ? '已开启保存面试录音（收音中要重新开始收音才生效）' : '已关闭保存面试录音：立即生效');
+    } catch (error) {
+      if (state?.config?.recording) state.config.recording.keepEnabled = !keepEnabled;
+      $('ovKeepRecording').checked = !keepEnabled;
+      toast(`切换录音失败：${error.message}`);
+    }
+  });
+  $('ovOpenWorkspace')?.addEventListener('click', () => {
+    setOverlaySettingsOpen(false);
+    void window.api.openWorkspace?.('');
+  });
+  window.api.onState?.(() => syncOverlaySettings());
+}
+
 async function boot() {
   bind();
   subscribe();
+  bindOverlaySettings();
   syncAnswerControls();
   applyState(await window.api.getState());
+  syncOverlaySettings();
   if (WORKSPACE_MODE) {
     await mountWorkspace({
       bridge: createWorkspaceBridge(),

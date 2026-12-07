@@ -25,14 +25,14 @@ Install and start Ollama for Windows, then download Qwen 3.5 4B in PowerShell. [
 ollama pull qwen3.5:4b
 ```
 
-Open the **模型配置** (Model configuration) page in the workspace sidebar and fill in the **LLM 连接** (LLM connection) section. Answer mode, answer template, and system prompt stay under **Settings → 模型与简历** (Models and Résumé).
+Open the **模型配置** (Model configuration) page in the workspace sidebar and fill in the **LLM 连接** (LLM connection) section. Change the answer mode on the workspace home page or in the overlay’s **面试设置** (Interview settings). The answer template and system prompt are under **Settings → 模型与简历** (Models and Résumé).
 
 | Field | Recommended value |
 | --- | --- |
 | Base URL | `http://127.0.0.1:11434/v1` |
 | API Key | Leave blank. If you previously configured another service, click **清除已保存 Key** (Clear saved key) |
 | 模型 (Model) | `qwen3.5:4b` for local Ollama. For a cloud service, enter a model that service supports; the app's built-in default is `qwen4-35b-a3b` |
-| 回答模式 (Answer mode) | **仅简历上下文 + LLM** (Résumé context + LLM) to test answer generation |
+| 回答模式 (Answer mode) | **仅简历LLM** (Résumé context + LLM) to test answer generation |
 
 Click **保存** (Save). Type “What is idempotency? Answer in one sentence.” in the main window and press Enter. Ollama uses port `11434` by default. Check the Base URL if you applied **本机服务预设** (Local services preset). If the connection fails, make sure Ollama is running and use `ollama list` to check that the model is available. If the first request times out, run `ollama run qwen3.5:4b --think=false "What is idempotency?"` in PowerShell to load the model, then retry in the app. When you are done, go back to **主页** (Home): the **面试前检查** (Pre-interview check) card lists anything still missing, and **一键自检** (Run check) verifies speech transcription and the LLM on the spot. The default LLM prompt asks for Simplified Chinese. For English answers, edit **系统提示词** (System prompt) under **模型与简历**.
 
@@ -52,7 +52,7 @@ If you want the app to manage Whisper, its helper script looks for `D:\Tools\whi
 
 ### 3. Import a question bank and enable semantic search (optional)
 
-On the **题库** (Question Bank) page, import a `.docx`, `.json`, `.md`, or `.txt` file. The page has two collapsible rows — **高频题库管理** (question bank) and **离线简历 / 面经文档** (offline documents) — each with an enable switch and an inline **设置** (Settings) panel. Importing a question bank previews new and duplicate items first and writes only after you confirm. To search your local question bank with keywords, choose **纯本地混合检索召回** (Local retrieval) as the answer mode and **仅本地词法 BM25** (BM25 only) as the retrieval mode. This setup works without an answer model or an embedding model.
+On the **题库** (Question Bank) page, import a `.docx`, `.json`, `.md`, or `.txt` file. The page has two collapsible rows — **高频题库管理** (question bank) and **离线简历 / 面经文档** (offline documents) — each with an enable switch and an inline **设置** (Settings) panel. Importing a question bank previews new and duplicate items first and writes only after you confirm. To search your local question bank with keywords, choose **纯本地召回** (Local retrieval) as the answer mode and **仅本地词法 BM25** (BM25 only) as the retrieval mode. This setup works without an answer model or an embedding model.
 
 For semantic search, use Ollama to download BGE-M3. [BGE-M3 model page](https://ollama.com/library/bge-m3)
 
@@ -60,7 +60,7 @@ For semantic search, use Ollama to download BGE-M3. [BGE-M3 model page](https://
 ollama pull bge-m3
 ```
 
-In **模型配置 → 向量连接** (Vector connection), click **填入 Ollama (bge-m3)**, save, and click **测试向量模型** (Test embedding model). Search falls back to BM25 if the embedding service is unavailable. To turn retrieved passages into a generated answer, select **召回 + 大模型润色** (Retrieval + LLM) under **Settings → 模型与简历**.
+In **模型配置 → 向量连接** (Vector connection), click **填入 Ollama (bge-m3)**, save, and click **测试向量模型** (Test embedding model). Search falls back to BM25 if the embedding service is unavailable. To turn retrieved passages into a generated answer, select **召回+润色** (Retrieval + LLM) on the workspace home page or in the overlay’s interview settings.
 
 ## Features
 

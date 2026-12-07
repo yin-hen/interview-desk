@@ -248,7 +248,7 @@ export default {
     });
 
     refreshFromConfig();
-    applyDismissible(container, { signal });
+    applyDismissible(container);
 
     return () => {
       abort.abort();

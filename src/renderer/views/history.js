@@ -208,7 +208,7 @@ export default {
             </div>
             <div class="sr-rec-actions">
               ${buttons}
-              <button class="link danger" data-act="delete-recording" data-base="${esc(group.base)}" type="button">删除</button>
+              <button class="link row-delete" data-act="delete-recording" data-base="${esc(group.base)}" type="button">删除</button>
             </div>
           </div>`;
         })
@@ -254,7 +254,7 @@ export default {
               <span class="sr-qa-actions">
                 ${!entry.qaMatch && answer ? '<button class="link" data-act="add-to-bank" type="button" title="把这道题和答案加入高频题库（不绑定岗位）">加入题库</button>' : ''}
                 <button class="link" data-act="star" type="button">${entry.starred ? '★ 已收藏' : '☆ 收藏'}</button>
-                <button class="link danger" data-act="delete-entry" type="button">删除</button>
+                <button class="link row-delete" data-act="delete-entry" type="button">删除</button>
               </span>
             </div>
             <div class="sr-q">${esc(entry.question || entry.questionPreview || '')}</div>
@@ -306,7 +306,7 @@ export default {
         : `<button class="pill small-pill" data-act="replay" type="button" title="把这个场次的问答加载进「面试会议」">回放到面试会议</button>
            <button class="link" data-act="rename" type="button">改名</button>
            <button class="link" data-act="export" type="button">导出</button>
-           <button class="link danger" data-act="delete" type="button">删除</button>`;
+           <button class="link row-delete" data-act="delete" type="button">删除</button>`;
       return `<section class="sr-item${open ? ' open' : ''}" data-session-id="${esc(id)}">
         <div class="sr-head" role="button" tabindex="0" aria-expanded="${open}">
           <span class="sr-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>

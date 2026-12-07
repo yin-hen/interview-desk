@@ -17,3 +17,14 @@
 .ws-view-settings .modal-card > header { display: none; }
 .ws-view-settings .modal-body { overflow: visible; }
 .ws-view-settings .settings-tabs { border-radius: 10px; }
+.ws-view-settings #settingsModelsLink,
+.ws-view-settings .settings-answer-mode-edit { display: none; }
+.ws-view-settings .settings-answer-mode-read {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--body);
+  font-size: 12px;
+}
+.ws-view-settings .settings-answer-mode-read output { font-weight: 600; }

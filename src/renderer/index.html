@@ -44,6 +44,16 @@
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M4 14h16" /></svg>
           </button>
+          <button
+            class="icon"
+            id="btnOverlaySettings"
+            type="button"
+            title="面试设置（收音 / 画像 / 回答模式 / 录音）"
+            aria-label="面试设置"
+            aria-expanded="false"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8M16 7h4M4 12h4M12 12h8M4 17h10M18 17h2" /><circle cx="14" cy="7" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="16" cy="17" r="2" /></svg>
+          </button>
           <button class="icon" id="btnHide" title="隐藏" aria-label="隐藏">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
           </button>
@@ -52,6 +62,41 @@
           </button>
         </div>
       </header>
+
+      <div class="ov-settings" id="overlaySettings" role="dialog" aria-label="面试设置" hidden>
+        <div class="ov-settings-head">
+          <span>面试设置</span>
+          <button class="icon" id="btnCloseOverlaySettings" type="button" title="关闭" aria-label="关闭面试设置">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+        <label class="ov-settings-row">
+          <span>收音模式</span>
+          <select id="ovCaptureMode" class="mini-select" title="双轨分离：系统声 + 麦克风；同房间手动门控：共用一个麦克风或扬声器">
+            <option value="channel">双轨分离</option>
+            <option value="single-manual">同房间手动门控</option>
+          </select>
+        </label>
+        <label class="ov-settings-row">
+          <span>画像预设</span>
+          <select id="ovCandidate" class="mini-select"></select>
+        </label>
+        <label class="ov-settings-row">
+          <span>回答模式</span>
+          <select id="ovAnswerMode" class="mini-select" aria-describedby="ovAnswerModeHelp"></select>
+        </label>
+        <p class="ov-settings-note" id="ovAnswerModeHelp"></p>
+        <label class="ov-settings-row ov-settings-switch">
+          <span>保存面试录音</span>
+          <input id="ovKeepRecording" type="checkbox" />
+        </label>
+        <p class="ov-settings-note">收音中切换收音模式或打开录音，要停止再开始收音才生效；关闭录音立即生效。</p>
+        <div class="ov-settings-session">
+          <span>当前场次</span>
+          <span class="ov-session-title" id="ovSessionTitle"></span>
+        </div>
+        <button class="link" id="ovOpenWorkspace" type="button">在工作台管理场次与更多设置</button>
+      </div>
 
       <div class="ephemeral-notice" id="ephemeralNotice" role="status" hidden>
         <span class="ephemeral-notice-text">
@@ -91,11 +136,7 @@
             <span>面试官提问</span>
             <span class="lite-summary" id="liteSummary"></span>
             <div class="panel-tools">
-              <select id="answerModeSelect" class="mini-select mode-select" title="选择回答模式：仅简历LLM / 纯本地召回 / 召回+大模型润色">
-                <option value="rag-llm">召回+润色</option>
-                <option value="profile-llm">仅简历LLM</option>
-                <option value="local-recall">纯本地召回</option>
-              </select>
+              <select id="answerModeSelect" class="mini-select mode-select" aria-label="回答模式"></select>
               <select id="candidateSelect" class="mini-select" title="切换个人简历 / 目标岗位预设"></select>
               <button class="link" id="btnClear">清空</button>
             </div>
@@ -238,7 +279,7 @@
           <button class="settings-tab" type="button" role="tab" aria-selected="false" data-tab-target="system">窗口与快捷键</button>
         </nav>
         <div class="modal-body">
-          <fieldset data-settings-tab="models">
+          <fieldset id="settingsModelsLink" data-settings-tab="models">
             <legend>模型连接与预设</legend>
             <p class="field-help">LLM、语音识别、向量与视觉模型的地址、模型名与 API Key 已集中到工作台的「模型配置」页，并可用预设一键切换。</p>
             <div class="inline-row wrap-row">
@@ -259,14 +300,15 @@
 
           <fieldset data-settings-tab="models">
             <legend>LLM 回答与提示词</legend>
-            <label>回答模式
-              <select id="llmAnswerMode">
-                <option value="rag-llm">模式三：召回 + 大模型润色（推荐 · 秒出召回原文 + 断网兜底）</option>
-                <option value="profile-llm">模式一：仅简历上下文 + LLM（不检索本地题库/文档）</option>
-                <option value="local-recall">模式二：纯本地混合检索召回（不调用大模型）</option>
-              </select>
-            </label>
-            <p class="field-help">三种模式已解耦：模式三会先在小窗展示完整召回原文再交由大模型润色；若大模型超时或报错，自动使用召回原文作答并支持一键重试润色。</p>
+            <div class="settings-answer-mode-edit">
+              <label>回答模式 <select id="llmAnswerMode" aria-describedby="llmAnswerModeHelp"></select></label>
+            </div>
+            <div class="settings-answer-mode-read">
+              <span>当前回答模式</span>
+              <output id="settingsAnswerModeValue"></output>
+              <button class="link" id="btnEditAnswerModeOnHome" type="button">在主页修改</button>
+            </div>
+            <p class="field-help" id="llmAnswerModeHelp"></p>
             <label>答案模板
               <select id="llmAnswerTemplate">
                 <option value="auto">自动（按题型选择）</option>
@@ -285,6 +327,14 @@
 
           <fieldset data-settings-tab="models">
             <legend>候选人画像与 JD 预设</legend>
+            <div class="page-tips" data-note-id="settings-profile-tips">
+              <strong>本页要点</strong>
+              <ul>
+                <li>先选一个预设（或点「新建」），填目标岗位、简历与 JD，再勾选「当前启用该预设」。</li>
+                <li>启用后，语音问答与截图答题都会参考这份画像，答案更贴合你的经历。</li>
+                <li>热词可以点「用 LLM 从画像生成」，也可以手填专有名词。</li>
+              </ul>
+            </div>
             <div class="inline-row profile-bar">
               <select id="candidatePresetSelect"></select>
               <button class="link" id="btnAddCandidatePreset" type="button">新建</button>
@@ -528,7 +578,8 @@
             <label class="row"><span>过滤 Whisper 幻觉</span><input id="asrHallucinationFilter" type="checkbox" /></label>
             <label class="row"><span>启动时自动启动本地 ASR</span><input id="asrAutoStartLocal" type="checkbox" /></label>
             <label class="row"><span>退出时停止本应用启动的 ASR</span><input id="asrAutoStopLocal" type="checkbox" /></label>
-            <p class="field-help">“自动识别”会在配置了 qwen3-asr-flash-realtime 或 wss:// 地址时启用流式实时识别；兼容地址（/compatible-mode/v1）可自动推导实时端点。同时过滤已知幻觉、重复乱码和低能量空段。</p>
+            <p class="field-help">“自动识别”会在配置了 qwen3-asr-flash-realtime 或 wss:// 地址时启用流式实时识别；兼容地址（/compatible-mode/v1）可自动推导实时端点。</p>
+            <details class="field-help help-more"><summary>更多</summary><p>同时过滤已知幻觉、重复乱码和低能量空段。</p></details>
           </fieldset>
 
           <fieldset data-settings-tab="audio">
@@ -554,7 +605,10 @@
             </label>
             <label id="audioCooldownRow">作答后冷却（毫秒）<input id="audioAnswerCooldown" type="number" min="0" max="60000" step="100" /></label>
             <label id="audioAutoExitRow">静音自动结束（毫秒，0=关闭）<input id="audioManualAutoExit" type="number" min="0" max="600000" step="500" /></label>
-            <p class="field-help" id="audioManualHelp">“同房间手动门控”用于面试官和你在同一个房间、共用一个麦克风或共用一个系统输出的场景：只有你按下“面试官发言”窗口期间的声音才会被当作问题作答；命中问题开始作答时会自动结束窗口并进入冷却，避免把你念答案的声音又当成新问题。</p>
+            <div class="field-help" id="audioManualHelp">
+              <p>「同房间手动门控」适用于与面试官共用一个麦克风或系统输出。</p>
+              <details class="help-more"><summary>更多</summary><p>点击「面试官发言」后，该时间窗口内的声音才会触发作答。开始作答时会自动进入冷却，减少把念答案的声音误识别为新问题。</p></details>
+            </div>
             <label>麦克风设备
               <select id="audioDevice">
                 <option value="">系统默认</option>
@@ -568,7 +622,8 @@
             <label>实时更新间隔（毫秒）<input id="audioPartialInterval" type="number" min="400" max="3000" step="100" /></label>
             <label class="row"><span>回声消除 / 混合模式抑制</span><input id="audioEcho" type="checkbox" /></label>
             <label>VAD 阈值<input id="vadThreshold" type="number" min="0.001" max="0.2" step="0.001" /></label>
-            <p class="field-help">说话时按间隔发送最近约 4 秒音频做临时转写；静音后仍会发送完整最终段。混合模式会关闭本地监听，并用浏览器回声消除和系统声优先门控抑制麦克风回授。</p>
+            <p class="field-help">说话时按间隔发送最近约 4 秒音频做临时转写；静音后仍会发送完整最终段。</p>
+            <details class="field-help help-more"><summary>更多</summary><p>混合模式会关闭本地监听，并用浏览器回声消除和系统声优先门控抑制麦克风回授。</p></details>
           </fieldset>
 
           <fieldset data-settings-tab="capture">
@@ -592,9 +647,11 @@
             </div>
             <p class="field-help">局部模式会为每块显示器显示选区层；开启记忆后，下次截图会自动恢复该屏幕上次的选区，可直接确认或重新拖拽。</p>
             <label class="row"><span>将截图保存到本地</span><input id="captureSaveScreenshots" type="checkbox" /></label>
-            <p class="field-help">关闭后，“截屏答题”只在应用数据目录的 analysis-tmp 中使用临时文件，识别完成即删除；选择“仅保存”时仍会保存。历史只记录 OCR 文本，不保留临时截图路径。</p>
+            <p class="field-help">关闭后，“截屏答题”只在应用数据目录的 analysis-tmp 中使用临时文件，识别完成即删除；选择“仅保存”时仍会保存。</p>
+            <details class="field-help help-more"><summary>更多</summary><p>历史只记录 OCR 文本，不保留临时截图路径。</p></details>
             <label class="row"><span>上传答题截图</span><input id="captureUploadAnswerScreenshots" type="checkbox" /></label>
-            <p class="field-help">默认关闭。开启后，“识别并答题”的裁剪截图会在识别前发送到“截屏上传”中配置的服务；即使关闭本地保存也会上传。关闭时不影响“仅保存”动作按上传配置执行。</p>
+            <p class="field-help">默认关闭。开启后，答题截图会发送到配置的上传服务，即使关闭本地保存。</p>
+            <details class="field-help help-more"><summary>更多</summary><p>上传发生在识别前。“仅保存”仍按上传配置执行。</p></details>
           </fieldset>
 
           <fieldset data-settings-tab="models-conn" data-models-section="vision">
@@ -618,7 +675,8 @@
             <legend>截图答题行为</legend>
             <label>OCR 语言<input id="visionLanguage" placeholder="zh-Hans-CN" /></label>
             <label class="row"><span>截图题目闸门</span><input id="visionQuestionGate" type="checkbox" /></label>
-            <p class="field-help">开启后先用本地 OCR 判断画面是否像题目；设置页、聊天列表等普通界面会跳过 LLM。视觉模型模式也会先做一次 OCR 预检，识别不到文字时仍允许继续。</p>
+            <p class="field-help">开启后先用本地 OCR 判断画面是否像题目；设置页、聊天列表等普通界面会跳过 LLM。</p>
+            <details class="field-help help-more"><summary>更多</summary><p>视觉模型模式也会先做一次 OCR 预检，识别不到文字时仍允许继续。</p></details>
           </fieldset>
 
           <fieldset data-settings-tab="capture">
@@ -642,7 +700,7 @@
             <legend>历史记录</legend>
             <label class="row"><span>保存问答历史</span><input id="historyEnabled" type="checkbox" /></label>
             <div class="inline-row">
-              <button class="link" id="btnClearHistorySettings" type="button">清空历史记录</button>
+              <button class="link danger" id="btnClearHistorySettings" type="button">清空历史记录</button>
               <span class="hint">保存在应用数据目录的 history.json</span>
             </div>
             <p class="field-help">语音、手动提问和截图答题完成后会保存问题与答案，便于回看；关闭后不再新增记录，已有记录仍可查看。</p>
@@ -661,15 +719,18 @@
               <button class="link danger" id="btnClearRecordings" type="button">清空全部录音</button>
               <span class="hint" id="recordingHint"></span>
             </div>
-            <p class="field-help"><strong>自动清理默认关闭</strong>：开启后才会按上面的场次数 / 天数删除旧录音与转写；关闭时录音一直保留，只在你手动删除时清理（「场次记录 → 录音与转写 → 删除」，或这里的「清空全部录音」）。录音约 115 MB/小时/路，长期保留请留意磁盘占用。</p>
-            <p class="field-help">开启后每次开始收音即新建一组文件：每路音源一个 WAV（系统声 / 麦克风）。整场转写改为按需触发：在「场次记录」里选好转写模型后点某一行的「转写」，静音段会自动跳过。</p>
-            <p class="field-help">是否录音由主页的「保存面试录音」开关控制（默认关闭）：打开才会录音并保存文件，关掉则完全不写文件。录制他人语音可能需要事先告知对方并取得同意，请自行确认合规要求。</p>
+            <p class="field-help"><strong>自动清理默认关闭</strong>：开启后才会按上面的场次数 / 天数删除旧录音与转写；关闭时录音一直保留，只在你手动删除时清理（「场次记录 → 录音与转写 → 删除」，或这里的「清空全部录音」）。</p>
+            <details class="field-help help-more"><summary>更多</summary><p>录音约 115 MB/小时/路，长期保留请留意磁盘占用。</p></details>
+            <p class="field-help">开启后每次开始收音即新建一组文件：每路音源一个 WAV（系统声 / 麦克风）。</p>
+            <details class="field-help help-more"><summary>更多</summary><p>整场转写改为按需触发：在「场次记录」里选好转写模型后点某一行的「转写」，静音段会自动跳过。</p></details>
+            <p class="field-help">在主页开启「保存面试录音」后才会保存录音。录制他人语音前，请确认是否需要告知并取得同意。</p>
           </fieldset>
 
           <fieldset data-settings-tab="data">
             <legend>网络与凭据</legend>
             <label class="row"><span>仅允许本机回环地址</span><input id="networkLocalOnly" type="checkbox" /></label>
-            <p class="field-help">开启后 ASR、LLM、视觉服务和截屏上传只能使用 127.0.0.1、localhost 或 ::1；外发地址必须使用 HTTPS。回环代理是否继续向外部转发，需要在本机代理侧自行核实。</p>
+            <p class="field-help">开启后 ASR、LLM、视觉服务和截屏上传只能使用 127.0.0.1、localhost 或 ::1；外发地址必须使用 HTTPS。</p>
+            <details class="field-help help-more"><summary>更多</summary><p>回环代理是否继续向外部转发，需要在本机代理侧自行核实。</p></details>
             <p class="field-help" id="networkHint"></p>
           </fieldset>
 
@@ -688,6 +749,14 @@
 
           <fieldset data-settings-tab="system">
             <legend>窗口</legend>
+            <div class="page-tips" data-note-id="settings-shortcuts-tips">
+              <strong>本页要点</strong>
+              <ul>
+                <li>悬浮窗的透明度、答案字号和主题在这里调，面试前建议先试一次。</li>
+                <li>下面的「全局快捷键」可以逐项改：点「录制」后直接按组合键，保存后立即生效。</li>
+                <li>最常用的是「显示 / 隐藏」「截屏答题」「开始 / 停止收音」。</li>
+              </ul>
+            </div>
             <label>透明度 <span id="opacityValue">0.96</span>
               <input id="opacityRange" type="range" min="0.3" max="1" step="0.02" />
             </label>
@@ -702,7 +771,8 @@
               </select>
             </label>
             <label class="row"><span>窗口变窄时自动进入极简窗口</span><input id="minimalAuto" type="checkbox" /></label>
-            <p class="field-help">窗口宽度低于 340px 时自动只保留「面试官提问」「答案」与收音按钮；标题栏的「极简」按钮可随时手动切换，手动选择优先。关掉这个开关后只按手动选择生效；重新打开即恢复自动。</p>
+            <p class="field-help">窗口宽度低于 340px 时自动只保留「面试官提问」「答案」与收音按钮；标题栏的「极简」按钮可随时手动切换，手动选择优先。</p>
+            <details class="field-help help-more"><summary>更多</summary><p>关掉这个开关后只按手动选择生效；重新打开即恢复自动。</p></details>
             <p class="field-help">深色主题只换配色，不改变布局；「跟随系统」会随 Windows 的深色模式自动切换。</p>
           </fieldset>
 
@@ -798,7 +868,8 @@
             </div>
             <p class="hint" id="recordingProgress" hidden></p>
             <div class="history-recordings-list" id="recordingList"><p class="empty">暂无录音</p></div>
-            <p class="field-help">转写按需触发：先在上方选择模型（当前 ASR 配置或已保存的服务配置档），再点某一行的「转写」；静音段自动跳过，只会计费被转写的音频。</p>
+            <p class="field-help">先选择转写模型，再点对应录音的「转写」。</p>
+            <details class="field-help help-more"><summary>更多</summary><p>可使用当前 ASR 配置或已保存的服务配置档。转写会跳过静音段，只计费已转写的音频。</p></details>
           </section>
           <div class="history-filters">
             <input id="historySearch" type="search" placeholder="搜索问题或答案关键词" />
@@ -820,7 +891,7 @@
             <span class="hint" id="historyCount">暂无记录</span>
             <div class="inline-actions">
               <button class="link" id="btnExportHistory" type="button">导出 Markdown</button>
-              <button class="link" id="btnClearHistory" type="button">清空历史</button>
+              <button class="link danger" id="btnClearHistory" type="button">清空历史</button>
             </div>
           </div>
           <div class="history-list" id="historyList">
@@ -832,7 +903,7 @@
               <div class="history-detail-actions">
                 <button class="pill small-pill" id="btnLoadHistoryContext" type="button">载入主面板继续追问</button>
                 <button class="link" id="btnCopyHistoryMd" type="button">复制</button>
-                <button class="link danger" id="btnDeleteHistoryItem" type="button">删除</button>
+                <button class="link row-delete" id="btnDeleteHistoryItem" type="button">删除</button>
               </div>
             </div>
             <div class="history-metrics" id="historyMetrics" hidden></div>

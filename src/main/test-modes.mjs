@@ -1818,7 +1818,7 @@ export async function runTestMode({
             tier3Ui?.answerModesUi?.toggleRes?.expanded === true &&
             tier3Ui?.answerModesUi?.mode1Triggered === true &&
             tier3Ui?.answerModesUi?.mode1PromptSkipsRag === true &&
-            tier3Ui?.answerModesUi?.mode1Badge?.includes('模式一') &&
+            tier3Ui?.answerModesUi?.mode1Badge?.includes('仅简历LLM') &&
             tier3Ui?.answerModesUi?.mode2SkippedLlm === true &&
             tier3Ui?.answerModesUi?.mode2Ui?.badge?.includes('纯本地') &&
             tier3Ui?.answerModesUi?.mode2Ui?.answer?.includes('完整召回全文验证标记-OVER140') &&

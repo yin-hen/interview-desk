@@ -2,6 +2,7 @@
 // 由 `npm run workspace:ui-test`（electron . --workspace-ui-test）触发。
 import fs from 'node:fs';
 import path from 'node:path';
+import { ipcMain } from 'electron';
 import { appendHistory, deleteHistorySession } from '../src/main/history.mjs';
 
 function delay(ms) {
@@ -649,6 +650,169 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
   });
 
 
+  // 面试前检查跳转：点行内链接会打开对应页面、切到对应页签，并高亮那一页的「本页要点」
+  const checkGuide = await step('面试前检查跳转与页面要点', async () => {
+    const read = () =>
+      win.webContents.executeJavaScript(`(() => ({
+        view: document.querySelector('.ws-nav-item.active')?.dataset.wsView || '',
+        tab: document.querySelector('#settingsTabs .settings-tab.active')?.dataset.tabTarget || '',
+        flashed: document.querySelector('#wsHost .note-flash')?.dataset.noteId || '',
+      }))()`);
+    const jump = async (rowId) => {
+      await go('home');
+      await delay(400);
+      await win.webContents.executeJavaScript(
+        `document.querySelector('#wsHost .home-check-row[data-check-id="${rowId}"] [data-check-goto]').click()`,
+      );
+      await delay(900);
+      return read();
+    };
+    const recording = await (async () => {
+      await go('home');
+      await delay(400);
+      const has = await win.webContents.executeJavaScript(
+        "Boolean(document.querySelector('#wsHost .home-check-row[data-check-id=\"recording\"] [data-check-scroll]'))",
+      );
+      if (!has) return { button: false, flashed: '' };
+      // 先把「面试窗口」收起：点「去打开」应自动临时展开并高亮录音开关，且不改动保存的收起偏好
+      await win.webContents.executeJavaScript("document.querySelector('#wsHost #homeLaunchHead').click()");
+      await delay(300);
+      const collapsedFirst = await win.webContents.executeJavaScript(
+        "Boolean(document.querySelector('#wsHost #homeLaunchBody').hidden)",
+      );
+      await win.webContents.executeJavaScript(
+        "document.querySelector('#wsHost .home-check-row[data-check-id=\"recording\"] [data-check-scroll]').click()",
+      );
+      await delay(700);
+      const after = await win.webContents.executeJavaScript(`(() => ({
+        flashed: document.querySelector('#wsHost .home-keep.note-flash') ? 'home-keep' : '',
+        expanded: document.querySelector('#wsHost #homeLaunchHead').getAttribute('aria-expanded'),
+        bodyHidden: Boolean(document.querySelector('#wsHost #homeLaunchBody').hidden),
+        stored: localStorage.getItem('interview-assistant.home.launch.open'),
+      }))()`);
+      return { button: true, collapsedFirst, ...after };
+    })();
+    const verifyGuide = await (async () => {
+      await go('home');
+      await delay(400);
+      // window.api 是 contextBridge 冻结对象改不了，所以在主进程把 service:verify 换成桩
+      ipcMain.removeHandler('service:verify');
+      ipcMain.handle('service:verify', async () => ({
+        asr: { ok: true, model: 'stub' },
+        llm: { ok: true, model: 'stub' },
+        checkedAt: new Date().toISOString(),
+      }));
+      try {
+        await win.webContents.executeJavaScript("document.querySelector('#wsHost #homeBtnVerify').click()");
+        await delay(900);
+        const base = await win.webContents.executeJavaScript(`(() => ({
+          startVisible: Boolean(
+            document.querySelector('#wsHost #homeCheckStart') && !document.querySelector('#wsHost #homeCheckStart').hidden,
+          ),
+          hint: document.querySelector('#wsHost #homeCheckHint')?.textContent || '',
+          asrLabel: document.querySelector('#wsHost .home-check-row[data-check-id="asr"] [data-check-goto]')?.textContent || '',
+        }))()`);
+        // 收起「面试窗口」后再点「去启动面试窗口」：直接高亮底栏的启动按钮
+        await win.webContents.executeJavaScript(`(() => {
+          const body = document.querySelector('#wsHost #homeLaunchBody');
+          if (!body.hidden) document.querySelector('#wsHost #homeLaunchHead').click();
+        })()`);
+        await delay(300);
+        const collapsedFirst = await win.webContents.executeJavaScript(
+          "Boolean(document.querySelector('#wsHost #homeLaunchBody').hidden)",
+        );
+        await win.webContents.executeJavaScript("document.querySelector('#wsHost #homeCheckStart').click()");
+        await delay(700);
+        const after = await win.webContents.executeJavaScript(`(() => ({
+          flashed: document.querySelector('#wsHost #homeBtnStart.note-flash') ? 'homeBtnStart' : '',
+          expanded: document.querySelector('#wsHost #homeLaunchHead').getAttribute('aria-expanded'),
+          bodyHidden: Boolean(document.querySelector('#wsHost #homeLaunchBody').hidden),
+          stored: localStorage.getItem('interview-assistant.home.launch.open'),
+        }))()`);
+        // 自检失败时按钮回到「去配置」（语音识别默认带接口地址，行状态本身是「已配置」）
+        ipcMain.removeHandler('service:verify');
+        ipcMain.handle('service:verify', async () => ({
+          asr: { ok: false, model: 'stub' },
+          llm: { ok: false, model: 'stub' },
+          checkedAt: new Date().toISOString(),
+        }));
+        await win.webContents.executeJavaScript("document.querySelector('#wsHost #homeBtnVerify').click()");
+        await delay(900);
+        await go('home');
+        await delay(500);
+        const asrLabelFail = await win.webContents.executeJavaScript(
+          "document.querySelector('#wsHost .home-check-row[data-check-id=\"asr\"] [data-check-goto]')?.textContent || ''",
+        );
+        return { ...base, collapsedFirst, ...after, asrLabelFail };
+      } finally {
+        // 之后不再走真实网络：换成「未通过」的桩，避免后续步骤被网络超时拖慢
+        ipcMain.removeHandler('service:verify');
+        ipcMain.handle('service:verify', async () => ({
+          asr: { ok: false, model: 'stub' },
+          llm: { ok: false, model: 'stub' },
+          checkedAt: new Date().toISOString(),
+        }));
+      }
+    })();
+    const candidate = await jump('candidate');
+    const profileNotes = () => win.webContents.executeJavaScript(`(() => {
+      const note = document.querySelector('[data-note-id="settings-profile-tips"]');
+      const button = document.getElementById('wsReopenNotes');
+      return {
+        noteVisible: Boolean(note?.getClientRects().length),
+        buttonVisible: Boolean(button?.getClientRects().length),
+        flashed: note?.classList.contains('note-flash'),
+      };
+    })()`);
+    const closeProfileNote = () => win.webContents.executeJavaScript(
+      `document.querySelector('[data-note-id="settings-profile-tips"] .note-close').click()`,
+    );
+    await closeProfileNote();
+    const closedNote = await profileNotes();
+    await win.webContents.executeJavaScript("document.getElementById('wsReopenNotes').click()");
+    const reopenedNote = await profileNotes();
+    await closeProfileNote();
+    await jump('candidate');
+    const jumpReopenedNote = await profileNotes();
+    const result = {
+      candidate,
+      closedNote,
+      reopenedNote,
+      jumpReopenedNote,
+      llm: await jump('llm'),
+      knowledge: await jump('knowledge'),
+      recording,
+      verifyGuide,
+    };
+    // 收尾：把「面试窗口」的保存偏好恢复成展开，避免影响后面的「面试窗口折叠」步骤
+    await win.webContents.executeJavaScript("localStorage.setItem('interview-assistant.home.launch.open', '1')");
+    await go('home');
+    await delay(400);
+    return result;
+  });
+
+  // 面试窗口卡片：标题栏可展开 / 收起，状态记在 localStorage
+  const launchCollapse = await step('面试窗口折叠', async () => {
+    await go('home');
+    await delay(400);
+    const read = () =>
+      win.webContents.executeJavaScript(`(() => ({
+        expanded: document.querySelector('#wsHost #homeLaunchHead')?.getAttribute('aria-expanded') || '',
+        bodyHidden: Boolean(document.querySelector('#wsHost #homeLaunchBody')?.hidden),
+        caret: document.querySelector('#wsHost #homeLaunchCaret')?.textContent || '',
+        summary: document.querySelector('#wsHost #homeLaunchSummary')?.textContent || '',
+        stored: localStorage.getItem('interview-assistant.home.launch.open'),
+      }))()`);
+    const before = await read();
+    await win.webContents.executeJavaScript("document.querySelector('#wsHost #homeLaunchHead').click()");
+    await delay(300);
+    const collapsed = await read();
+    await win.webContents.executeJavaScript("document.querySelector('#wsHost #homeLaunchHead').click()");
+    await delay(300);
+    const expanded = await read();
+    return { before, collapsed, expanded };
+  });
+
   // 主页「关闭悬浮窗」：无悬浮窗置灰；有悬浮窗可点并真的关掉；收音中先弹「取消 / 停止收音并关闭」
   const homeCloseOverlay = await step('主页关闭悬浮窗按钮', async () => {
     await go('home');
@@ -758,18 +922,50 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
       const cfg = window.__ID_WORKSPACE__.ctx.getState()?.config || {};
       return { config: cfg.llm?.answerMode || '', home: document.getElementById('homeAnswerMode')?.value || '' };
     })()`);
-    const overlay = await mainWindow.webContents.executeJavaScript(`({
-      select: document.getElementById('answerModeSelect')?.value || '',
-      summary: document.getElementById('liteSummary')?.textContent || '',
-    })`);
-    await win.webContents.executeJavaScript(`(() => {
-      const sel = document.getElementById('homeAnswerMode');
+    const overlay = await mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById('btnOverlaySettings').click();
+      return {
+        select: document.getElementById('ovAnswerMode').value,
+        help: document.getElementById('ovAnswerModeHelp').textContent,
+        visible: Boolean(document.getElementById('ovAnswerMode').getClientRects().length),
+      };
+    })()`);
+    await win.webContents.executeJavaScript("document.getElementById('homeLaunchHead').click()");
+    await go('settings');
+    const readSettingsMode = () => win.webContents.executeJavaScript(`(() => ({
+      value: document.getElementById('settingsAnswerModeValue').value,
+      editable: Boolean(document.getElementById('llmAnswerMode').getClientRects().length),
+      modelLink: Boolean(document.getElementById('btnOpenModelsPage').getClientRects().length),
+    }))()`);
+    const readOnly = await readSettingsMode();
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      const sel = document.getElementById('ovAnswerMode');
       sel.value = ${JSON.stringify(before.original)};
       sel.dispatchEvent(new Event('change'));
-      return true;
     })()`);
     await delay(500);
-    return { ...before, applied, overlay };
+    const afterOverlay = await readSettingsMode();
+    await win.webContents.executeJavaScript("document.getElementById('btnEditAnswerModeOnHome').click()");
+    await delay(500);
+    const home = await win.webContents.executeJavaScript(`(() => ({
+      focus: document.activeElement.id,
+      value: document.getElementById('homeAnswerMode').value,
+      text: document.getElementById('homeAnswerMode').selectedOptions[0].textContent,
+      help: document.getElementById('homeModeHint').textContent,
+      collapsed: document.getElementById('homeLaunchBody').hidden,
+      preference: localStorage.getItem('interview-assistant.home.launch.open'),
+    }))()`);
+    await win.webContents.executeJavaScript("localStorage.setItem('interview-assistant.home.launch.open', '1')");
+    const modal = await mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById('btnCloseOverlaySettings').click();
+      document.getElementById('serviceHealthPill').click();
+      const mode = document.getElementById('llmAnswerMode');
+      const link = document.getElementById('btnOpenModelsPage');
+      const result = { value: mode.value, editable: Boolean(mode.getClientRects().length), modelLink: Boolean(link.getClientRects().length) };
+      document.getElementById('btnCloseSettings').click();
+      return result;
+    })()`);
+    return { ...before, applied, overlay, readOnly, afterOverlay, home, modal };
   });
 
   // 悬浮窗轻量化：三项设置隐藏，只读摘要在
@@ -1261,7 +1457,6 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
     mainWindow.show();
     mainWindow.focus();
     await delay(150);
-    await overlay.executeJavaScript("document.getElementById('btnAnswerMore').focus()");
     const key = async (keyCode) => {
       overlay.sendInputEvent({ type: 'keyDown', keyCode });
       overlay.sendInputEvent({ type: 'keyUp', keyCode });
@@ -1272,6 +1467,30 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
       focused: document.activeElement.id,
       evidenceVisible: document.getElementById('btnVisionSource').getClientRects().length > 0,
     })`);
+    const readSelected = () => overlay.executeJavaScript(`(() => ({
+      question: document.querySelector('#transcriptList .qitem.current')?.dataset.text,
+      answer: document.getElementById('answerBody').textContent.trim(),
+      copyVisible: !document.getElementById('btnCopyAnswer').hidden,
+      focused: document.activeElement?.textContent.trim().slice(0, 50),
+    }))()`);
+    await overlay.executeJavaScript("document.querySelector('.qitem-history-question').focus()");
+    await key('Space');
+    const selectedFirst = await readSelected();
+    const secondPoint = await overlay.executeJavaScript(`(() => {
+      const button = document.querySelectorAll('.qitem-history-question')[1];
+      button.scrollIntoView({ block: 'nearest' });
+      const rect = button.getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+    overlay.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...secondPoint });
+    overlay.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...secondPoint });
+    await delay(70);
+    const selectedSecond = await readSelected();
+    if (selectedFirst.question !== '回放测试问题 1' || selectedFirst.answer !== '回放测试答案 1' ||
+        !selectedFirst.copyVisible || selectedSecond.question !== '回放测试问题 2' || selectedSecond.answer !== '回放测试答案 2') {
+      failures.push(`回放时应能通过键盘和鼠标切题（${JSON.stringify({ selectedFirst, selectedSecond })}）`);
+    }
+    await overlay.executeJavaScript("document.getElementById('btnAnswerMore').focus()");
     await key('Enter');
     const opened = await menuState();
     overlay.send('vision:context', { mode: 'ocr', ocrText: '截图问题' });
@@ -1301,9 +1520,13 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
     overlay.send('capture:started', { analyze: true });
     overlay.send('asr:final', { text: '下一道实时问题', utteranceId: 900, source: 'loopback' });
     overlay.send('llm:start', { id: 900, question: '下一道实时问题', source: 'voice', audioChannel: 'loopback' });
-    const liveCurrent = await overlay.executeJavaScript(`Array.from(document.querySelectorAll('#transcriptList .qitem.current'), (item) => item.dataset.text)`);
+    await overlay.executeJavaScript("document.querySelector('.qitem-history-question').click()");
+    const liveCurrent = await readSelected();
     overlay.send('llm:done', { id: 900, question: '下一道实时问题', answer: '下一道实时答案' });
-    if (liveCurrent.join('|') !== '下一道实时问题') failures.push('回放后实时作答应把高亮切换到新问题');
+    const liveDone = await readSelected();
+    if (liveCurrent.question !== '下一道实时问题' || liveDone.answer !== '下一道实时答案') {
+      failures.push('回放后实时作答应把高亮切换到新问题，流式回答中点击历史题目不应覆盖答案');
+    }
     deleteHistorySession(session.id);
     win.restore();
     win.show();
@@ -1752,6 +1975,60 @@ if (!meetingLite.channelsAfterComposer) failures.push('面试会议页的电平�
       failures.push(`主页按钮集合不对（${homeCardsRemoved.actions.join(',')}）`);
     }
   }
+  if (checkGuide) {
+    const r = checkGuide;
+    if (r.closedNote.noteVisible || !r.closedNote.buttonVisible || !r.reopenedNote.noteVisible ||
+        r.reopenedNote.buttonVisible || !r.jumpReopenedNote.noteVisible || !r.jumpReopenedNote.flashed) {
+      failures.push('关闭说明后应能从页头恢复，检查清单跳转也应恢复并高亮说明');
+    }
+    if (r.candidate.tab !== 'models') failures.push(`画像行应打开「模型与简历」页签（实际 ${r.candidate.tab}）`);
+    if (r.candidate.flashed !== 'settings-profile-tips') failures.push(`画像行应高亮 settings-profile-tips（实际 ${r.candidate.flashed}）`);
+    if (r.llm.view !== 'models') failures.push(`大模型行应跳到模型配置页（实际 ${r.llm.view}）`);
+    if (r.llm.flashed !== 'mp-page-tips') failures.push(`大模型行应高亮 mp-page-tips（实际 ${r.llm.flashed}）`);
+    if (r.knowledge.view !== 'bank') failures.push(`题库行应跳到题库页（实际 ${r.knowledge.view}）`);
+    if (r.knowledge.flashed !== 'bank-intro') failures.push(`题库行应高亮 bank-intro（实际 ${r.knowledge.flashed}）`);
+    if (!r.recording.button) failures.push('录音未开启时应有「去打开」按钮');
+    if (r.recording.flashed !== 'home-keep') {
+      failures.push(`点「去打开」应高亮本页录音开关（实际 ${r.recording.flashed}）`);
+    }
+    if (!r.recording.collapsedFirst) failures.push('测试前置：点「去打开」前「面试窗口」应为收起状态');
+    if (r.recording.expanded !== 'true' || r.recording.bodyHidden) {
+      failures.push('收起时点「去打开」应自动展开「面试窗口」');
+    }
+    if (r.recording.stored !== '0') {
+      failures.push(`自动展开不应改动保存的收起偏好（实际 ${r.recording.stored}）`);
+    }
+    if (!r.verifyGuide.startVisible) failures.push('自检通过后应出现「去启动面试窗口」入口');
+    if (!r.verifyGuide.hint.includes('自检通过')) {
+      failures.push(`自检通过后的提示不对（${r.verifyGuide.hint}）`);
+    }
+    if (!r.verifyGuide.collapsedFirst) failures.push('测试前置：点「去启动面试窗口」前「面试窗口」应为收起状态');
+    if (r.verifyGuide.flashed !== 'homeBtnStart') {
+      failures.push(`收起时点「去启动面试窗口」应高亮启动按钮（实际 ${r.verifyGuide.flashed}）`);
+    }
+    if (r.verifyGuide.expanded !== 'false' || !r.verifyGuide.bodyHidden) {
+      failures.push('点「去启动面试窗口」时设置卡片应保持收起');
+    }
+    if (r.verifyGuide.stored !== '0') {
+      failures.push(`自动展开不应改动保存的收起偏好（实际 ${r.verifyGuide.stored}）`);
+    }
+    if (r.verifyGuide.asrLabel !== '更改') {
+      failures.push(`自检通过时语音识别行应显示「更改」（实际 ${r.verifyGuide.asrLabel}）`);
+    }
+    if (r.verifyGuide.asrLabelFail !== '去配置') {
+      failures.push(`自检失败时语音识别行应显示「去配置」（实际 ${r.verifyGuide.asrLabelFail}）`);
+    }
+  }
+  if (launchCollapse) {
+    const r = launchCollapse;
+    if (r.before.expanded !== 'true' || r.before.bodyHidden) failures.push('面试窗口默认应展开');
+    if (!r.before.summary) failures.push('面试窗口标题栏应显示摘要');
+    if (r.collapsed.expanded !== 'false' || !r.collapsed.bodyHidden) failures.push('点标题应收起面试窗口');
+    if (r.collapsed.caret !== '▸') failures.push(`收起后箭头应为 ▸（实际 ${r.collapsed.caret}）`);
+    if (r.collapsed.stored !== '0') failures.push(`收起状态应写入 localStorage（实际 ${r.collapsed.stored}）`);
+    if (r.expanded.expanded !== 'true' || r.expanded.bodyHidden) failures.push('再点一次应展开面试窗口');
+    if (r.expanded.stored !== '1') failures.push(`展开状态应写入 localStorage（实际 ${r.expanded.stored}）`);
+  }
   if (homeCloseOverlay) {
     const r = homeCloseOverlay;
     if (r.noOverlay.label !== '关闭悬浮窗') failures.push(`主页缺少「关闭悬浮窗」按钮（${r.noOverlay.label}）`);
@@ -1778,7 +2055,19 @@ if (!meetingLite.channelsAfterComposer) failures.push('面试会议页的电平�
   }
   if (homeModeSwitch) {
     if (homeModeSwitch.applied.config !== homeModeSwitch.next) failures.push(`主页切换回答模式未写入配置（${homeModeSwitch.applied.config}）`);
-    if (homeModeSwitch.overlay.select !== homeModeSwitch.next) failures.push(`悬浮窗回答模式未同步（${homeModeSwitch.overlay.select}）`);
+    const { next, original, overlay, readOnly, afterOverlay, home, modal } = homeModeSwitch;
+    const nextLabel = next === 'profile-llm' ? '仅简历LLM' : '纯本地召回';
+    if (!overlay.visible || overlay.select !== next || !overlay.help) failures.push(`悬浮窗面试设置未同步（${JSON.stringify(overlay)}）`);
+    if (readOnly.value !== nextLabel || readOnly.editable || readOnly.modelLink) {
+      failures.push(`工作台设置应只读显示回答模式并隐藏重复入口（${JSON.stringify(readOnly)}）`);
+    }
+    if (!modal.editable || !modal.modelLink || modal.value !== original) {
+      failures.push(`悬浮窗设置弹窗应保留回答模式和模型配置入口（${JSON.stringify(modal)}）`);
+    }
+    if (afterOverlay.value !== home.text || afterOverlay.value === readOnly.value || home.value !== original ||
+        !home.help || home.focus !== 'homeAnswerMode' || home.collapsed || home.preference !== '0') {
+      failures.push(`悬浮窗改模式后应同步工作台，从设置跳转要聚焦主页选择器（${JSON.stringify({ afterOverlay, home })}）`);
+    }
   }
   if (overlayLite) {
     if (!overlayLite.liteClass) failures.push('悬浮窗缺少 overlay-lite 标记');

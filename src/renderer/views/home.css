@@ -383,4 +383,6 @@
 .home-check-row.bad .home-check-dot { background: #c0392b; }
 .home-check-label { color: var(--ink); font-weight: 600; }
 .home-check-detail { color: var(--muted); }
+.home-check-why { grid-column: 2 / -1; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.home-check-intro { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 .home-check-actions { display: flex; align-items: center; gap: 10px; margin-top: 10px; }

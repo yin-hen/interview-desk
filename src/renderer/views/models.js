@@ -9,6 +9,15 @@ export default {
   async mount(container, ctx) {
     const esc = ctx.escapeHtml;
     container.innerHTML = `
+      <div class="page-tips" data-note-id="mp-page-tips">
+        <strong>本页要点</strong>
+        <ul>
+          <li>先填「接口地址 + 模型名 + API Key」；也可以用下方的预设一键切换。</li>
+          <li>填完点底部「保存连接设置」，再点「验证接口」（或回主页「一键自检」）确认大模型与语音识别可用。</li>
+          <li>向量与视觉只有用离线文档检索、截图答题时才需要，可以先跳过。</li>
+        </ul>
+      </div>
+
       <section class="mp-presets" aria-label="模型预设">
         <h2>模型预设</h2>
         <div class="mp-preset-bar">

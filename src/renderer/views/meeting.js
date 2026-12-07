@@ -8,7 +8,7 @@ export default {
   mount(container, ctx) {
     container.innerHTML = `
       <div class="meeting-note">
-        <span>大屏镜像：与悬浮窗共用同一份转写与答案。面试时建议把悬浮窗留在屏幕一角，这里用来复盘或旁观。收音模式 / 画像预设 / 回答模式已统一在主页调整。</span>
+        <span>大屏镜像：与悬浮窗共用同一份转写与答案。面试时建议把悬浮窗留在屏幕一角，这里用来复盘或旁观。可在主页或悬浮窗「面试设置」调整收音、画像和回答模式。</span>
         <button class="ws-btn" type="button" data-meeting-action="overlay">显示悬浮窗</button>
       </div>
       <div class="meeting-host" id="meetingHost"></div>`;

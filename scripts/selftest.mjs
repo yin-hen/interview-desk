@@ -2520,8 +2520,10 @@ await check('post-review hardening: logger close safety and history load reset',
   const loadEnd = appJs.indexOf('async function clearHistoryFromUi()', loadStart);
   assert.ok(loadStart > 0 && loadEnd > loadStart);
   const loadFn = appJs.slice(loadStart, loadEnd);
-  assert.ok(loadFn.includes('streaming = false;'));
-  assert.ok(loadFn.includes('activeAnswerId = 0;'));
+  assert.ok(loadFn.includes('showRestoredAnswer(row, entry)'));
+  const showRestoredAnswer = appJs.slice(appJs.indexOf('function showRestoredAnswer('), appJs.indexOf('function addRestoredTranscript('));
+  assert.ok(showRestoredAnswer.includes('streaming = false;'));
+  assert.ok(showRestoredAnswer.includes('activeAnswerId = 0;'));
 });
 
 await check('startup secret safety: index.mjs defers config/session init until app ready and config.mjs recovers stale cache', () => {
@@ -2744,7 +2746,7 @@ await check('continuing a session restores its context and replays it into the o
   );
   assert.ok(app.includes("$('btnCloseEphemeralNotice')?.addEventListener('click'"));
   assert.ok(html.includes('id="btnCloseEphemeralNotice"'));
-  assert.ok(app.includes("{ history: true, historyAt: item.at || '' }"));
+  assert.ok(app.includes("{ history: true, historyAt: entry.at || '' }"));
   assert.ok(html.includes('id="ephemeralNotice"'));
   // 主页：继续当前场次时恢复
   assert.ok(home.includes('ctx.api.restoreSessionContext?.()'));

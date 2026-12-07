@@ -575,6 +575,20 @@ kbd {
   border-color: color-mix(in srgb, var(--teal-ink) 35%, transparent);
   color: var(--teal);
 }
+.qitem-history-question {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.qitem-history-question:hover,
+.qitem-history-question:focus-visible { text-decoration: underline; }
+.qitem-history-question:focus-visible { outline: 2px solid var(--primary-active); }
 .qitem-actions {
   display: inline-flex;
   align-items: center;
@@ -917,6 +931,10 @@ kbd {
 .link.danger:not(:disabled):hover { color: var(--bad-ink); background: color-mix(in srgb, var(--bad) 9%, transparent); }
 .link:disabled { opacity: 0.45; cursor: default; background: transparent; }
 .link.danger:disabled { color: var(--muted); }
+.link.row-delete:not(:disabled):is(:hover, :focus-visible) {
+  color: var(--bad-ink);
+  background: color-mix(in srgb, var(--bad) 9%, transparent);
+}
 
 .toast {
   position: fixed;
@@ -1127,6 +1145,9 @@ input[type="range"] { width: 100%; margin-top: 4px; }
   font-size: 11px;
   line-height: 1.55;
 }
+.settings-answer-mode-read { display: none; }
+.help-more > summary { width: fit-content; cursor: pointer; color: var(--primary-active); }
+.help-more > p, #audioManualHelp > p { margin: 3px 0 0; }
 .field-help code {
   color: var(--primary-active);
   background: var(--surface-card);
@@ -1973,6 +1994,60 @@ a:focus-visible,
   gap: 6px;
   flex-wrap: wrap;
 }
+/* ============ 悬浮窗「面试设置」弹出面板 ============ */
+.ov-settings {
+  position: absolute;
+  top: 46px;
+  right: 10px;
+  z-index: 40;
+  width: 252px;
+  max-height: calc(100% - 60px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--shadow-color) 22%, transparent);
+}
+.ov-settings[hidden] { display: none; }
+.ov-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ov-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--body);
+}
+.ov-settings-row .mini-select { max-width: 150px; flex: 0 1 auto; }
+.ov-settings-switch input { width: 16px; height: 16px; }
+.ov-settings-note { margin: 0; font-size: 11px; line-height: 1.5; color: var(--muted-soft); }
+.ov-settings-session {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--body);
+}
+.ov-session-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
 /* ============ 悬浮窗轻量化：三项设置移到工作台主页，这里只留只读摘要 ============ */
 .lite-summary { display: none; }
 body.overlay-lite .lite-summary {
@@ -2188,6 +2263,26 @@ body.overlay-minimal .ephemeral-notice-text {
 .note-close:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
 .note-close:focus-visible { outline: 2px solid color-mix(in srgb, var(--teal-ink) 45%, transparent); }
 [data-note-id][hidden] { display: none; }
+
+/* 页面要点：从「面试前检查」跳过来时高亮一下 */
+.page-tips {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--teal-ink) 30%, var(--line));
+  background: color-mix(in srgb, var(--teal-ink) 6%, transparent);
+  font-size: 12px;
+  color: var(--muted);
+}
+.page-tips strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: 12px; }
+.page-tips ul { margin: 0; padding-left: 18px; }
+.page-tips li { margin: 2px 0; }
+.page-tips.note-box { padding-right: 30px; }
+.note-flash { animation: note-flash 2.4s ease-out; }
+@keyframes note-flash {
+  0%, 35% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--teal-ink) 55%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
 
 /* ============ 加入题库弹窗 ============ */
 .bank-add-dialog {
