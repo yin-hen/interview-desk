@@ -45,6 +45,7 @@ export default {
           <input id="srSearch" type="search" placeholder="搜索场次标题或问答内容" />
           <span class="sr-count" id="srCount"></span>
           <span class="sr-spacer"></span>
+          <button class="ws-btn primary" id="srPracticeMaterials" type="button">根据资料出题</button>
           <button class="pill small-pill" id="srExportAll" type="button">导出全部 Markdown</button>
           <button class="link danger" id="srClearAll" type="button">清空历史</button>
         </div>
@@ -678,6 +679,11 @@ export default {
       }) || (() => {}),
     );
 
+    const materialsButton = $('srPracticeMaterials');
+    materialsButton.addEventListener('click', () => {
+      closePractice?.();
+      closePractice = openPractice(container, ctx, null, materialsButton);
+    });
     void refresh();
 
     return () => {

@@ -26,6 +26,22 @@
 .practice-dialog .practice-session { margin-bottom: 4px; }
 .practice-session, .practice-progress { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .practice-dialog .practice-status { color: var(--primary-active); margin: 6px 0; }
+.practice-materials {
+  display: grid;
+  gap: 8px;
+  max-height: 220px;
+  overflow: auto;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 0;
+  padding: 10px 12px;
+}
+.practice-materials legend { padding-inline: 4px; font-weight: 600; }
+.practice-materials label { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.practice-materials input { flex: none; accent-color: var(--primary); }
+.practice-materials small { display: inline-block; }
+.practice-source blockquote { margin: 6px 0 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--line); }
 .practice-answer { display: grid; gap: 6px; font-weight: 600; }
 .practice-answer textarea { width: 100%; min-height: 90px; resize: vertical; font-weight: 400; }
 .practice-dialog footer { justify-content: flex-end; }

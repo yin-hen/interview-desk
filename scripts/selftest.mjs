@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -12,13 +13,22 @@ import {
 } from '../src/shared/accelerators.mjs';
 import { matchScreenSource } from '../src/shared/display-match.mjs';
 import {
+  ALIYUN_ENV_KEYS,
   BUILTIN_PRESETS,
   KNOWN_ENV_KEYS,
   PRESET_CUSTOM_ID,
+  applyEnvGate,
+  detectEnvCandidates,
   envKeyState,
+  gatedEnvNames,
   parseEnvKeyInput,
   sanitizePresetValues,
 } from '../src/shared/model-presets.mjs';
+import {
+  filterModelsByPurpose,
+  findProviderByUrl,
+  providerOptions,
+} from '../src/shared/service-providers.mjs';
 import { parseHoldAccelerator } from '../src/main/hold-key.mjs';
 import {
   MERGED_SOURCE,
@@ -64,12 +74,22 @@ import { evaluateAsrText, isAsrHallucination } from '../src/shared/asr-quality.m
 import { AsrResponseError, parseAsrResponse } from '../src/shared/asr-response.mjs';
 import { createAsrSegmentQueue } from '../src/shared/asr-queue.mjs';
 import {
+  ASR_PROTOCOLS,
+  asrProtocolOptionLabel,
   buildRealtimeAsrUrl,
+  isExperimentalAsrProtocol,
   isRealtimeAsrConfig,
   parseRealtimeServerEvent,
   resolveAsrProtocol,
   validateRealtimeAsrSetup,
 } from '../src/shared/asr-protocol.mjs';
+import {
+  buildVolcengineFrame,
+  buildXfyunSigna,
+  createRealtimeAsrAdapter,
+  parseVolcengineFrame,
+  splitHotwords,
+} from '../src/main/realtime-asr-adapters.mjs';
 import { createVadSegmenter } from '../src/shared/vad-segmenter.mjs';
 import { pcm16ToWav } from '../src/shared/wav.mjs';
 import {
@@ -185,6 +205,65 @@ async function check(name, fn) {
     checks.push({ name, ok: false, error: error.message });
   }
 }
+
+check('pre-interview check guides users through pages', () => {
+  const main = fs.readFileSync(path.join(root, 'src/main/index.mjs'), 'utf8');
+  const shell = fs.readFileSync(path.join(root, 'src/renderer/workspace/shell.js'), 'utf8');
+  const home = fs.readFileSync(path.join(root, 'src/renderer/views/home.js'), 'utf8');
+  const models = fs.readFileSync(path.join(root, 'src/renderer/views/models.js'), 'utf8');
+  const settingsView = fs.readFileSync(path.join(root, 'src/renderer/views/settings.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(root, 'src/renderer/index.html'), 'utf8');
+  const dismissible = fs.readFileSync(path.join(root, 'src/renderer/views/dismissible.js'), 'utf8');
+  // 弹窗式新手向导已删除
+  assert.equal(DEFAULT_CONFIG.app, undefined);
+  assert.ok(!fs.existsSync(path.join(root, 'src/renderer/workspace/onboarding.js')));
+  assert.ok(!fs.existsSync(path.join(root, 'src/renderer/workspace/onboarding.css')));
+  assert.ok(!main.includes('onboarding: {') && !main.includes('onboarded'));
+  assert.ok(!shell.includes('maybeShowOnboarding') && !shell.includes('showOnboarding'));
+  assert.ok(!home.includes('data-home-guide'));
+  // 面试前检查：每行带「为什么要配」，按钮带页签与要点
+  assert.ok(home.includes('home-check-why') && home.includes('homeCheckIntro'));
+  assert.ok(home.includes('data-check-tab') && home.includes('data-check-note'));
+  assert.ok(!home.includes("id: 'shortcuts'") && !home.includes("tab: 'system'"));
+  assert.ok(home.includes("note: 'mp-page-tips'") && home.includes("note: 'bank-intro'"));
+  // 录音行不跳设置页：未开启时用「去打开」定位本页开关；自检通过后出现「去启动面试窗口」
+  assert.ok(home.includes('data-check-scroll') && home.includes('data-check-start'));
+  assert.ok(home.includes('flashElement') && home.includes("scrollLabel: '去打开'"));
+  // 「去启动面试窗口」与「一键自检」同高；「面试窗口」卡片可展开 / 收起
+  assert.ok(home.includes('class="ws-btn" type="button" id="homeCheckStart"'));
+  assert.ok(home.includes('homeLaunchHead') && home.includes('homeLaunchBody'));
+  assert.ok(home.includes('interview-assistant.home.launch.open') && home.includes('renderLaunchHead'));
+  // 悬浮窗「面试设置」面板：齿轮入口 + 四个控件 + 只读场次
+  const overlayApp = fs.readFileSync(path.join(root, 'src/renderer/app.js'), 'utf8');
+  const overlayCss = fs.readFileSync(path.join(root, 'src/renderer/style.css'), 'utf8');
+  assert.ok(indexHtml.includes('id="btnOverlaySettings"') && indexHtml.includes('id="overlaySettings"'));
+  for (const id of ['ovCaptureMode', 'ovCandidate', 'ovAnswerMode', 'ovKeepRecording', 'ovSessionTitle', 'ovOpenWorkspace']) {
+    assert.ok(indexHtml.includes(`id="${id}"`), `悬浮窗设置面板缺少 #${id}`);
+  }
+  assert.ok(overlayApp.includes('function syncOverlaySettings') && overlayApp.includes('function bindOverlaySettings'));
+  assert.ok(
+    overlayApp.includes("forward('ovCaptureMode'") &&
+      overlayApp.includes("forward('ovAnswerMode'") &&
+      overlayApp.includes("forward('ovCandidate'"),
+  );
+  assert.ok(overlayApp.includes('recording: { keepEnabled }'));
+  assert.ok(overlayCss.includes('.ov-settings'));
+  // 收起时点「去打开」/「去启动面试窗口」要自动临时展开再高亮
+  assert.ok(home.includes('revealInLaunch'));
+  assert.ok(home.includes("revealInLaunch('.home-keep')") && home.includes('flashElement(startBtn, { scroll: false })'));
+  assert.ok(!home.includes("actionLabel: '清理设置'") && !home.includes("tab: 'data'"));
+  // 配置好之后按钮文案从「去配置」变成「更改」
+  assert.ok(home.includes("actionLabelOk: llmOk === false ? '' : '更改'"));
+  assert.ok(home.includes("actionLabelOk: asrOk === false ? '' : '更改'"));
+  assert.ok(home.includes('row.actionLabelOk'));
+  // 页面要点与跳转定位
+  assert.ok(models.includes('data-note-id="mp-page-tips"'));
+  assert.ok(indexHtml.includes('data-note-id="settings-profile-tips"'));
+  assert.ok(indexHtml.includes('data-note-id="settings-shortcuts-tips"'));
+  assert.ok(settingsView.includes('applyDismissible(container)'));
+  assert.ok(dismissible.includes('export function flashNote'));
+  assert.ok(shell.includes('applyFocus') && shell.includes('flashNote'));
+});
 
 check('default config is complete', () => {
   for (const key of [
@@ -1511,6 +1590,38 @@ await check('ASR protocol helpers derive DashScope WebSocket URLs and parse real
     true,
   );
 
+  // 新增的三家实时协议：按地址自动识别 + 显式协议优先
+  assert.equal(
+    resolveAsrProtocol({ protocol: 'auto', url: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel' }),
+    'volcengine-realtime',
+  );
+  assert.equal(
+    resolveAsrProtocol({ protocol: 'auto', url: 'wss://rtasr.xfyun.cn/v1/ws', appId: 'x' }),
+    'xfyun-realtime',
+  );
+  assert.equal(
+    resolveAsrProtocol({ protocol: 'auto', url: 'wss://api.openai.com/v1/realtime?intent=transcription' }),
+    'openai-realtime',
+  );
+  assert.equal(
+    resolveAsrProtocol({ protocol: 'whisper-http', url: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel' }),
+    'whisper-http',
+  );
+  assert.equal(
+    isRealtimeAsrConfig({ protocol: 'xfyun-realtime', url: 'wss://rtasr.xfyun.cn/v1/ws' }),
+    true,
+  );
+  assert.equal(
+    buildRealtimeAsrUrl('https://api.openai.com/v1', 'gpt-live-transcribe', 'openai-realtime'),
+    'wss://api.openai.com/v1/realtime?intent=transcription',
+  );
+  assert.equal(
+    buildRealtimeAsrUrl('https://openspeech.bytedance.com', '', 'volcengine-realtime'),
+    'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel',
+  );
+  assert.equal(buildRealtimeAsrUrl('https://api.xfyun.cn/whatever', '', 'xfyun-realtime'), 'wss://api.xfyun.cn/v1/ws');
+  assert.equal(buildRealtimeAsrUrl('', '', 'xfyun-realtime'), 'wss://rtasr.xfyun.cn/v1/ws');
+
   assert.equal(
     buildRealtimeAsrUrl(
       'https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
@@ -1548,7 +1659,237 @@ await check('ASR protocol helpers derive DashScope WebSocket URLs and parse real
   );
   assert.equal(finalEvt.kind, 'completed');
   assert.equal(finalEvt.transcript, '请介绍 Redis 缓存穿透如何解决。');
+  const deltaEvt = parseRealtimeServerEvent(
+    JSON.stringify({
+      type: 'conversation.item.input_audio_transcription.delta',
+      item_id: 'item_1',
+      delta: '请介绍',
+    }),
+  );
+  assert.equal(deltaEvt.kind, 'delta');
+  assert.equal(deltaEvt.text, '请介绍');
   assert.throws(() => parseRealtimeServerEvent('{bad'), /无法解析/);
+});
+
+await check('realtime ASR setup validation covers OpenAI / 火山豆包 / 讯飞 requirements', () => {
+  const xfyunNoAppId = validateRealtimeAsrSetup({
+    protocol: 'xfyun-realtime',
+    url: 'wss://rtasr.xfyun.cn/v1/ws',
+    apiKey: 'k',
+  });
+  assert.equal(xfyunNoAppId.ok, false);
+  assert.equal(xfyunNoAppId.code, 'missing-app-id');
+
+  const xfyunOk = validateRealtimeAsrSetup({
+    protocol: 'xfyun-realtime',
+    url: 'wss://rtasr.xfyun.cn/v1/ws',
+    appId: 'appid-1',
+    apiKey: 'k',
+  });
+  assert.equal(xfyunOk.ok, true);
+  assert.equal(xfyunOk.protocol, 'xfyun-realtime');
+  assert.equal(xfyunOk.wsUrl, 'wss://rtasr.xfyun.cn/v1/ws');
+
+  const volcNoKey = validateRealtimeAsrSetup({
+    protocol: 'volcengine-realtime',
+    url: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel',
+  });
+  assert.equal(volcNoKey.ok, false);
+  assert.equal(volcNoKey.code, 'missing-api-key');
+
+  const openaiNoKey = validateRealtimeAsrSetup({
+    protocol: 'openai-realtime',
+    url: 'wss://api.openai.com/v1/realtime?intent=transcription',
+  });
+  assert.equal(openaiNoKey.ok, false);
+  assert.equal(openaiNoKey.code, 'missing-api-key');
+
+  const openaiOk = validateRealtimeAsrSetup({
+    protocol: 'openai-realtime',
+    url: 'https://api.openai.com/v1',
+    apiKey: 'sk-x',
+  });
+  assert.equal(openaiOk.ok, true);
+  assert.equal(openaiOk.wsUrl, 'wss://api.openai.com/v1/realtime?intent=transcription');
+});
+
+await check('realtime ASR adapters frame 火山豆包 / 讯飞 / OpenAI correctly', () => {
+  const makeIo = () => {
+    const sent = { json: [], binary: [] };
+    return {
+      sent,
+      isOpen: () => true,
+      sendJson: (payload) => sent.json.push(payload),
+      sendBinary: (buffer) => sent.binary.push(Buffer.from(buffer)),
+    };
+  };
+
+  assert.deepEqual(splitHotwords('Redis, Electron，缓存穿透；MySQL\nKafka'), [
+    'Redis',
+    'Electron',
+    '缓存穿透',
+    'MySQL',
+    'Kafka',
+  ]);
+
+  // 讯飞签名 = base64(HmacSHA1(MD5(appid + ts) 的 hex, apiKey))
+  const signa = buildXfyunSigna('595f23df', '1512041814', 'test-key');
+  assert.equal(
+    signa,
+    crypto
+      .createHmac('sha1', 'test-key')
+      .update(crypto.createHash('md5').update('595f23df1512041814').digest('hex'))
+      .digest('base64'),
+  );
+
+  // 火山二进制帧：gzip + sequence + 最后一包标记
+  const partialFrame = buildVolcengineFrame({
+    messageType: 0b1001,
+    flags: 0b0001,
+    serialization: 0b0001,
+    compression: 0b0001,
+    sequence: 7,
+    payload: zlib.gzipSync(Buffer.from(JSON.stringify({ result: { text: '你好' } }), 'utf8')),
+  });
+  const parsedPartial = parseVolcengineFrame(partialFrame);
+  assert.equal(parsedPartial.kind, 'frame');
+  assert.equal(parsedPartial.sequence, 7);
+  assert.equal(parsedPartial.isLast, false);
+  assert.equal(parsedPartial.json.result.text, '你好');
+
+  const lastFrame = buildVolcengineFrame({
+    messageType: 0b1001,
+    flags: 0b0011,
+    serialization: 0b0001,
+    compression: 0b0000,
+    sequence: -9,
+    payload: Buffer.from(JSON.stringify({ result: { text: '最终结果' } }), 'utf8'),
+  });
+  const parsedLast = parseVolcengineFrame(lastFrame);
+  assert.equal(parsedLast.isLast, true);
+  assert.equal(parsedLast.sequence, -9);
+
+  // 火山适配器：新版控制台只带 X-Api-Key；旧版带 App Key + Access Key
+  const volc = createRealtimeAsrAdapter({
+    protocol: 'volcengine-realtime',
+    asr: {
+      url: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel',
+      apiKey: 'ak',
+      prompt: 'Redis,Electron',
+    },
+    sampleRate: 16000,
+  });
+  assert.equal(volc.headers['X-Api-Key'], 'ak');
+  assert.equal(volc.headers['X-Api-Resource-Id'], 'volc.bigasr.sauc.duration');
+  assert.equal(volc.readyOnOpen, true);
+
+  const volcOld = createRealtimeAsrAdapter({
+    protocol: 'volcengine-realtime',
+    asr: {
+      url: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel',
+      apiKey: 'ak',
+      appId: 'app-1',
+      resourceId: 'volc.seedasr.sauc.duration',
+    },
+    sampleRate: 16000,
+  });
+  assert.equal(volcOld.headers['X-Api-App-Key'], 'app-1');
+  assert.equal(volcOld.headers['X-Api-Access-Key'], 'ak');
+  assert.equal(volcOld.headers['X-Api-Resource-Id'], 'volc.seedasr.sauc.duration');
+
+  const volcIo = makeIo();
+  volc.onOpen(volcIo);
+  assert.equal(volcIo.sent.binary.length, 1);
+  const fullRequest = parseVolcengineFrame(volcIo.sent.binary[0]);
+  assert.equal(fullRequest.messageType, 0b0001);
+  assert.equal(fullRequest.json.audio.rate, 16000);
+  assert.match(fullRequest.json.request.corpus.context, /Redis/);
+  assert.equal(volc.parseEvent(partialFrame).kind, 'partial');
+  assert.equal(volc.parseEvent(partialFrame).text, '你好');
+  assert.equal(volc.parseEvent(lastFrame).kind, 'completed');
+  assert.equal(volc.parseEvent(lastFrame).transcript, '最终结果');
+  volc.dispose();
+
+  // 讯飞适配器：签名参数进 URL，结束帧 + 服务端关闭 = 最终结果
+  const xfyun = createRealtimeAsrAdapter({
+    protocol: 'xfyun-realtime',
+    asr: {
+      url: 'wss://rtasr.xfyun.cn/v1/ws',
+      appId: 'appid-1',
+      apiKey: 'api-key',
+      language: 'zh',
+    },
+    sampleRate: 16000,
+  });
+  const xfyunUrl = new URL(xfyun.wsUrl);
+  assert.equal(xfyunUrl.searchParams.get('appid'), 'appid-1');
+  assert.equal(xfyunUrl.searchParams.get('lang'), 'cn');
+  assert.ok(xfyunUrl.searchParams.get('signa'));
+  assert.equal(xfyun.parseEvent(JSON.stringify({ action: 'started' })).kind, 'ready');
+  const xfyunPartial = xfyun.parseEvent(
+    JSON.stringify({
+      action: 'result',
+      data: JSON.stringify({
+        cn: { st: { rt: [{ ws: [{ cw: [{ w: '你好' }] }] }], type: '1' } },
+        seg_id: 1,
+      }),
+    }),
+  );
+  assert.equal(xfyunPartial.kind, 'partial');
+  assert.equal(xfyunPartial.text, '你好');
+  assert.equal(xfyun.onClose(), null);
+  const xfyunIo = makeIo();
+  xfyun.commit(xfyunIo);
+  assert.equal(xfyunIo.sent.binary.length, 1);
+  assert.equal(xfyunIo.sent.binary[0].toString('utf8'), '{"end":true}');
+  const xfyunFinal = xfyun.onClose();
+  assert.equal(xfyunFinal.kind, 'completed');
+  assert.equal(xfyunFinal.transcript, '你好');
+  xfyun.dispose();
+
+  // OpenAI 适配器：转写会话握手 + delta 累积
+  const openai = createRealtimeAsrAdapter({
+    protocol: 'openai-realtime',
+    asr: {
+      url: 'wss://api.openai.com/v1/realtime?intent=transcription',
+      apiKey: 'sk-x',
+      model: 'gpt-live-transcribe',
+      prompt: 'Redis,Electron',
+      language: 'zh',
+    },
+    sampleRate: 16000,
+  });
+  assert.equal(openai.headers.Authorization, 'Bearer sk-x');
+  const openaiIo = makeIo();
+  openai.onOpen(openaiIo);
+  const sessionUpdate = openaiIo.sent.json[0];
+  assert.equal(sessionUpdate.type, 'session.update');
+  assert.equal(sessionUpdate.session.type, 'transcription');
+  assert.equal(sessionUpdate.session.audio.input.format.rate, 24000);
+  assert.deepEqual(sessionUpdate.session.audio.input.transcription.keywords, ['Redis', 'Electron']);
+  assert.equal(
+    openai.parseEvent(
+      JSON.stringify({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'i1', delta: '你好' }),
+    ).text,
+    '你好',
+  );
+  assert.equal(
+    openai.parseEvent(
+      JSON.stringify({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'i1', delta: '世界' }),
+    ).text,
+    '你好世界',
+  );
+  assert.equal(
+    openai.parseEvent(
+      JSON.stringify({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'i1',
+        transcript: '你好世界',
+      }),
+    ).kind,
+    'completed',
+  );
+  openai.dispose();
 });
 
 await check('network policy allows WebSocket origins when permitted and maps https<->wss credentials', () => {
@@ -1720,6 +2061,45 @@ await check('realtime ASR UI controls, IPC stream bridge and main session wiring
   assert.ok(preloadMain.includes('importSanitizedConfig'));
   assert.ok(appJs.includes('importSanitizedConfig'));
   assert.ok(mainIndex.includes("trustedHandle('app:import-config'"));
+});
+
+await check('ASR 推荐 / 实验性 标记在协议、服务商与界面保持一致', () => {
+  const byId = (list, id) => list.find((item) => item.id === id);
+  assert.equal(byId(ASR_PROTOCOLS, 'dashscope-realtime').badge, '推荐');
+  assert.equal(byId(ASR_PROTOCOLS, 'volcengine-realtime').badge, '实验性');
+  assert.equal(byId(ASR_PROTOCOLS, 'xfyun-realtime').badge, '实验性');
+  assert.equal(byId(ASR_PROTOCOLS, 'auto').badge, undefined);
+  assert.equal(byId(ASR_PROTOCOLS, 'openai-realtime').badge, undefined);
+  assert.ok(isExperimentalAsrProtocol('volcengine-realtime'));
+  assert.ok(isExperimentalAsrProtocol('xfyun-realtime'));
+  assert.ok(!isExperimentalAsrProtocol('dashscope-realtime'));
+  assert.equal(
+    asrProtocolOptionLabel('dashscope-realtime'),
+    '阿里云百炼实时（Qwen3-ASR Realtime）（推荐）',
+  );
+  assert.equal(asrProtocolOptionLabel('xfyun-realtime'), '讯飞实时（RTASR）（实验性）');
+  assert.equal(asrProtocolOptionLabel('auto'), '自动识别（按地址判断）');
+
+  const asrProviders = providerOptions('asr');
+  assert.equal(byId(asrProviders, 'aliyun-asr').badge, '推荐');
+  assert.equal(byId(asrProviders, 'volcengine-asr').badge, '实验性');
+  assert.equal(byId(asrProviders, 'xfyun-asr').badge, '实验性');
+  assert.equal(byId(asrProviders, 'local-whisper').badge, undefined);
+
+  const combobox = fs.readFileSync(path.join(root, 'src', 'renderer', 'combobox.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(root, 'src', 'renderer', 'app.js'), 'utf8');
+  const styleCss = fs.readFileSync(path.join(root, 'src', 'renderer', 'style.css'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(root, 'src', 'renderer', 'index.html'), 'utf8');
+  assert.ok(combobox.includes('cb-badge'));
+  assert.ok(styleCss.includes('.cb-badge'));
+  assert.ok(styleCss.includes('.asr-protocol-banner.ok.exp'));
+  assert.ok(appJs.includes('asrProtocolOptionLabel'));
+  assert.ok(appJs.includes('isExperimentalAsrProtocol'));
+  assert.ok(appJs.includes('badge: item.badge'));
+  assert.ok(appJs.includes('syncAsrProtocolOptions'));
+  assert.ok(indexHtml.includes('阿里云百炼实时（Qwen3-ASR Realtime）（推荐）'));
+  assert.ok(indexHtml.includes('火山豆包实时（双向流式）（实验性）'));
+  assert.ok(indexHtml.includes('讯飞实时（RTASR）（实验性）'));
 });
 
 await check('realtime ASR setup validation and service errors catch common mismatches', () => {
@@ -2924,7 +3304,6 @@ await check('recording and on-demand transcription stay wired end to end', () =>
 });
 
 await check('model presets are user-level data and the models page owns connection fields', () => {
-  const shared = fs.readFileSync(path.join(root, 'src', 'shared', 'model-presets.mjs'), 'utf8');
   const presets = fs.readFileSync(path.join(root, 'src', 'main', 'model-presets.mjs'), 'utf8');
   const config = fs.readFileSync(path.join(root, 'src', 'main', 'config.mjs'), 'utf8');
   const main = fs.readFileSync(path.join(root, 'src', 'main', 'index.mjs'), 'utf8');
@@ -2936,23 +3315,15 @@ await check('model presets are user-level data and the models page owns connecti
   const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
   const portable = fs.readFileSync(path.join(root, 'scripts', 'build-portable.ps1'), 'utf8');
 
-  // 内置阿里云预设：四类模型按用户指定的型号，向量默认关闭
-  assert.ok(shared.includes("id: 'aliyun'"));
-  assert.ok(shared.includes("model: 'deepseek-v4.1-flash-1017'"));
-  assert.ok(shared.includes("model: 'qwen3-asr-flash-realtime'"));
-  assert.ok(shared.includes('embeddingEnabled: false'));
-  assert.ok(shared.includes("ragMode: 'lexical'"));
-  assert.ok(shared.includes("KNOWN_ENV_KEYS = ['DASHSCOPE_API_KEY']"));
   assert.equal(PRESET_CUSTOM_ID, 'custom');
-  const aliyun = BUILTIN_PRESETS.find((item) => item.id === 'aliyun');
-  assert.ok(aliyun, 'missing builtin aliyun preset');
-  assert.equal(aliyun.values.llm.model, 'deepseek-v4.1-flash-1017');
-  assert.equal(aliyun.values.asr.model, 'qwen3-asr-flash-realtime');
-  assert.equal(aliyun.values.vision.model, 'deepseek-v4.1-flash-1017');
-  assert.equal(aliyun.values.knowledge.embeddingEnabled, false);
-  assert.equal(aliyun.values.knowledge.ragMode, 'lexical');
-  assert.equal(aliyun.values.llm.apiKeyEnv, 'DASHSCOPE_API_KEY');
-  assert.deepEqual(KNOWN_ENV_KEYS, ['DASHSCOPE_API_KEY']);
+  assert.ok(!BUILTIN_PRESETS.some((preset) => preset.id === 'aliyun'));
+  const envPreset = {
+    llm: { apiKeyEnv: 'DASHSCOPE_API_KEY' },
+    asr: { apiKeyEnv: 'DASHSCOPE_API_KEY' },
+    vision: { apiKeyEnv: 'DASHSCOPE_API_KEY' },
+  };
+  assert.deepEqual(ALIYUN_ENV_KEYS, ['DASHSCOPE_API_KEY', 'ALI_API_KEY', 'ALIBABA_CLOUD_API_KEY']);
+  assert.deepEqual(KNOWN_ENV_KEYS, ALIYUN_ENV_KEYS);
 
   // 环境变量名识别：只有本机存在或属于已知变量才当变量名，真实 Key 不会被误判
   assert.equal(parseEnvKeyInput('DASHSCOPE_API_KEY', {}), 'DASHSCOPE_API_KEY');
@@ -2969,36 +3340,79 @@ await check('model presets are user-level data and the models page owns connecti
   assert.equal(cleaned.llm.apiKeyEnv, undefined);
   assert.equal(cleaned.llm.nope, undefined);
 
+  // 候选探测：只回传名字，只认「存在且非空」，绝不回传值
+  assert.deepEqual(
+    detectEnvCandidates({ env: { DASHSCOPE_API_KEY: 'k', ALI_API_KEY: '  ' } }),
+    ['DASHSCOPE_API_KEY'],
+  );
+  assert.deepEqual(detectEnvCandidates({ env: {} }), []);
+  assert.deepEqual(detectEnvCandidates({ names: ['ALI_API_KEY'], env: { ALI_API_KEY: 'k' } }), ['ALI_API_KEY']);
+  // 未授权的引用必须显式清空（省略字段会保留旧引用，Key 会被悄悄用上）
+  assert.deepEqual(gatedEnvNames(envPreset), ['DASHSCOPE_API_KEY']);
+  const gatedValues = applyEnvGate(envPreset, { granted: [] });
+  assert.equal(gatedValues.llm.apiKeyEnv, '');
+  assert.equal(gatedValues.asr.apiKeyEnv, '');
+  assert.equal(gatedValues.vision.apiKeyEnv, '');
+  assert.equal(
+    applyEnvGate(envPreset, { granted: ['DASHSCOPE_API_KEY'] }).llm.apiKeyEnv,
+    'DASHSCOPE_API_KEY',
+  );
+  // 名单外的变量名（例如自定义预设引用的 OPENAI_API_KEY）不受授权闸门影响
+  const customEnv = applyEnvGate({ llm: { apiKeyEnv: 'OPENAI_API_KEY' } }, { granted: [] });
+  assert.equal(customEnv.llm.apiKeyEnv, 'OPENAI_API_KEY');
+  // 授权名单里的另一个变量：所有受闸门控制的引用都改成用户选定的那个
+  const overridden = applyEnvGate(envPreset, { override: 'ALI_API_KEY' });
+  assert.equal(overridden.llm.apiKeyEnv, 'ALI_API_KEY');
+  assert.equal(overridden.asr.apiKeyEnv, 'ALI_API_KEY');
+  assert.equal(overridden.vision.apiKeyEnv, 'ALI_API_KEY');
+
   // 环境变量 Key 只在内存里生效，绝不落盘；不再自动扫描，也没有授权 / 撤销
   assert.ok(config.includes('function resolveEnvKeys('));
   assert.ok(config.includes('export function applyModelPresetValues('));
   assert.ok(!config.includes('export function setEnvKeyConsent('));
-  assert.ok(!config.includes('envConsent'));
+  assert.ok(!config.includes('envConsent'), '授权决定只存在预设文件里，不进 config.json');
   assert.ok(!presets.includes('listEnvCandidates'));
   assert.ok(!presets.includes('pendingEnvKeys'));
-  assert.ok(!presets.includes('setModelPresetEnvConsent'));
+  // 授权决定存在 model-presets.json；应用预设时未授权的引用显式清空
+  assert.ok(presets.includes('envConsent: normalizeEnvConsent(raw.envConsent)'));
+  assert.ok(presets.includes('export function setModelPresetEnvConsent('));
+  assert.ok(presets.includes('export function revokeModelPresetEnv('));
+  assert.ok(!presets.includes('getModelPresetEnv'), '没有单独的读接口：提示只在切换预设时出现');
+  assert.ok(!presets.includes("'declined'"), '「暂不」不留任何持久状态');
+  assert.ok(presets.includes('needsConsent: !granted && candidates.some'));
+  assert.ok(presets.includes('override: envChosen'));
+  assert.ok(presets.includes('function grantedEnvName(consent)'));
 
   // 用户预设文件：独立于 config.json，损坏时保留原文件，密钥加密，内置预设只读
   assert.ok(presets.includes("'model-presets.json'"));
   assert.ok(presets.includes('model-presets.broken-'));
   assert.ok(presets.includes('encryptSecret'));
-  assert.ok(presets.includes('snapshotSkipped: previousIsBuiltin'));
+  assert.ok(presets.includes('snapshotSkipped: skipSnapshot'));
   assert.ok(presets.includes('内置预设不可修改'));
 
   // IPC 与 preload
-  for (const channel of ['list', 'save', 'apply', 'delete']) {
+  for (const channel of ['list', 'save', 'apply', 'delete', 'env-consent', 'env-revoke']) {
     assert.ok(main.includes(`trustedHandle('model-preset:${channel}'`), `missing IPC model-preset:${channel}`);
   }
-  assert.ok(!main.includes("trustedHandle('model-preset:env-consent'"), '不应再有环境变量授权 IPC');
   assert.ok(preload.includes('listModelPresets:'));
   assert.ok(preload.includes('applyModelPreset:'));
-  assert.ok(!preload.includes('setEnvKeyConsent:'));
+  assert.ok(!preload.includes('getModelPresetEnv:'));
+  assert.ok(preload.includes('setModelPresetEnvConsent:'));
+  assert.ok(preload.includes('revokeModelPresetEnv:'));
 
   // 界面：独立「模型配置」页 + 设置弹窗里的跳转入口；主页四张信息卡已删除
   assert.ok(nav.includes("id: 'models'"));
   assert.ok(models.includes('id="mpPresetSelect"'));
-  assert.ok(!models.includes('id="mpEnv"'), '模型配置页不应再有环境变量授权提示框');
-  assert.ok(!models.includes('data-env-action'));
+  const modelsCss = fs.readFileSync(path.join(root, 'src', 'renderer', 'views', 'models.css'), 'utf8');
+  assert.ok(models.includes('id="mpEnv"'), '模型配置页应有环境变量授权提示框');
+  for (const action of ['grant', 'decline', 'revoke']) {
+    assert.ok(models.includes(`data-env-action="${action}"`), `缺少环境变量授权按钮 ${action}`);
+  }
+  assert.ok(!models.includes('data-env-action="reopen"'), '「暂不」后不留重新授权入口');
+  assert.ok(models.includes('setModelPresetEnvConsent'));
+  assert.ok(models.includes('revokeModelPresetEnv'));
+  assert.ok(!models.includes('getModelPresetEnv'));
+  assert.ok(modelsCss.includes('.mp-env[hidden]'));
   assert.ok(html.includes('data-settings-tab="models-conn"'));
   assert.ok(html.includes('id="btnOpenModelsPage"'));
   assert.ok(!home.includes('id="homeStatus"'));
@@ -3524,6 +3938,8 @@ await check('default model, recording clarity, bank batch ops, review filter, ov
 
   // 默认大模型 + 旧默认迁移
   assert.equal(DEFAULT_CONFIG.llm.model, 'qwen4-35b-a3b');
+assert.equal(DEFAULT_CONFIG.llm.baseUrl, 'http://127.0.0.1:8080/v1');
+assert.ok(config.includes('next.llm.baseUrl = DEFAULT_CONFIG.llm.baseUrl;'));
   assert.ok(config.includes("const LEGACY_DEFAULT_LLM_MODEL = 'gpt-4o-mini';"));
   assert.ok(config.includes('next.llm.model = DEFAULT_CONFIG.llm.model;'));
 
@@ -3583,6 +3999,140 @@ await check('default model, recording clarity, bank batch ops, review filter, ov
   // 面试前检查两列
   const homeCss = fs.readFileSync(path.join(root, 'src', 'renderer', 'views', 'home.css'), 'utf8');
   assert.ok(homeCss.includes('grid-template-columns: repeat(2, minmax(0, 1fr))'));
+});
+
+await check('base URL provider candidates and model listing stay wired', () => {
+  const services = fs.readFileSync(path.join(root, 'src', 'main', 'services.mjs'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'src', 'main', 'index.mjs'), 'utf8');
+  const preload = fs.readFileSync(path.join(root, 'src', 'preload', 'main.cjs'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'src', 'renderer', 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'app.js'), 'utf8');
+
+  // 服务商小表
+  const chat = providerOptions('chat');
+  const asr = providerOptions('asr');
+  assert.ok(chat.some((item) => item.baseUrl === 'https://dashscope.aliyuncs.com/compatible-mode/v1'));
+  assert.ok(asr.some((item) => item.preset === 'dashscope'));
+  assert.ok(asr.some((item) => item.preset === 'local'));
+  assert.equal(
+    findProviderByUrl('asr', 'https://dashscope.aliyuncs.com/compatible-mode/v1/')?.id,
+    'aliyun-asr',
+  );
+  assert.equal(findProviderByUrl('chat', 'https://api.openai.com/v1')?.id, 'openai');
+  assert.equal(findProviderByUrl('chat', 'https://example.com/v1'), null);
+
+  // 按用途过滤
+  const ids = [
+    'qwen-max',
+    'text-embedding-v3',
+    'bge-m3',
+    'qwen3-asr-flash-realtime',
+    'gte-rerank',
+    'wanx-v2',
+    'qwen-vl-max',
+  ];
+  const llm = filterModelsByPurpose(ids, 'llm');
+  assert.deepEqual(llm.models, ['qwen-max', 'qwen-vl-max']);
+  assert.equal(llm.total, 7);
+  assert.equal(llm.filtered, true);
+  assert.deepEqual(filterModelsByPurpose(ids, 'embedding').models, ['text-embedding-v3', 'bge-m3']);
+  assert.deepEqual(filterModelsByPurpose(ids, 'asr').models, ['qwen3-asr-flash-realtime']);
+  assert.equal(filterModelsByPurpose(ids, 'vision').models[0], 'qwen-vl-max');
+  const fallback = filterModelsByPurpose(['text-embedding-v3'], 'asr');
+  assert.deepEqual(fallback.models, ['text-embedding-v3']);
+  assert.equal(fallback.filtered, false);
+
+  // 主进程：允许未保存的地址与 Key，跨来源要先确认，返回值不能带 Key
+  assert.ok(services.includes('export async function listServiceModels('));
+  assert.ok(services.includes('enforceOrigin = true'));
+  assert.ok(services.includes('needsConfirm: true'));
+  const fn = services.slice(services.indexOf('export async function listServiceModels('));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  const returns = body.match(/return \{[\s\S]*?\};/g) || [];
+  assert.ok(returns.length >= 5);
+  for (const block of returns) {
+    assert.ok(!/\bapiKey\b/.test(block), `listServiceModels 不能回传 Key：${block.slice(0, 60)}`);
+  }
+  assert.ok(main.includes("trustedHandle('service:list-models'"));
+  assert.ok(preload.includes('listServiceModels:'));
+
+  // 界面：自绘下拉（不再用原生 datalist）+ 四个「获取可用模型」按钮
+  const combobox = fs.readFileSync(path.join(root, 'src', 'renderer', 'combobox.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'src', 'renderer', 'style.css'), 'utf8');
+  assert.ok(combobox.includes('export function createCombobox('));
+  assert.ok(combobox.includes('export function shortUrl('));
+  assert.ok(combobox.includes('maxRows = 8'));
+  assert.ok(combobox.includes("event.key === 'Escape'"));
+  assert.ok(combobox.includes('scrollIntoView'));
+  assert.ok(!html.includes('<datalist'), '不应再使用原生 datalist');
+  assert.ok(!html.includes('list="dl'), '输入框不应再挂原生候选列表');
+  assert.ok(css.includes('.cb-popup') && css.includes('.cb-hint') && css.includes('.cb-group'));
+  for (const id of [
+    'btnFetchLlmModels',
+    'btnFetchAsrModels',
+    'btnFetchVisionModels',
+    'btnFetchEmbeddingModels',
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `index.html 缺少 #${id}`);
+  }
+  assert.ok(app.includes("from './combobox.js'"));
+  assert.ok(app.includes('function baseUrlOptions('));
+  assert.ok(app.includes('function setupComboboxes()'));
+  assert.ok(app.includes('async function fetchModelsFor('));
+  assert.ok(app.includes('window.api.listServiceModels('));
+  assert.ok(app.includes("from '../shared/service-providers.mjs'"));
+  assert.ok(app.includes("findProviderByUrl('asr'"));
+});
+
+await check('connection forms use label-left grid and compact combobox font', () => {
+  const html = fs.readFileSync(path.join(root, 'src', 'renderer', 'index.html'), 'utf8');
+  const viewCss = fs.readFileSync(path.join(root, 'src', 'renderer', 'views', 'models.css'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'src', 'renderer', 'style.css'), 'utf8');
+  const combobox = fs.readFileSync(path.join(root, 'src', 'renderer', 'combobox.js'), 'utf8');
+
+  // 连接表单：标签左 / 控件右，控件不再拉满整行
+  assert.ok(html.includes('class="mp-field"') && html.includes('class="mp-label"'));
+  assert.ok(html.includes('class="mp-pair"') && html.includes('mp-field mp-short'));
+  assert.ok(html.includes('class="mp-actions"') && html.includes('mp-note'));
+  for (const id of [
+    'llmBaseUrl',
+    'llmApiKey',
+    'llmModel',
+    'llmModelsHint',
+    'btnClearLlmKey',
+    'btnFetchLlmModels',
+    'asrProtocol',
+    'asrUrl',
+    'asrApiKey',
+    'asrModel',
+    'asrAppId',
+    'asrResourceId',
+    'asrLanguage',
+    'asrModelsHint',
+    'asrProtocolHint',
+    'knowledgeEmbeddingBaseUrl',
+    'knowledgeEmbeddingModel',
+    'knowledgeEmbeddingApiKey',
+    'embeddingModelsHint',
+    'embeddingTestHint',
+    'visionMode',
+    'visionBaseUrl',
+    'visionApiKey',
+    'visionModel',
+    'visionModelsHint',
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `index.html 缺少 #${id}`);
+  }
+  assert.ok(viewCss.includes('fieldset[data-models-section] .mp-field'));
+  assert.ok(viewCss.includes('grid-template-columns: 104px minmax(0, 560px) auto'));
+  assert.ok(viewCss.includes('fieldset[data-models-section] .mp-note:empty'));
+  assert.ok(!/height: 32px/.test(viewCss), '预设区控件应统一为 28px');
+
+  // 弹层：字号 / 字重 / 行高与输入框（12px 常规字重）对齐
+  assert.ok(/\.cb-popup \{[^}]*font-size: 12px;/s.test(css));
+  assert.ok(/\.cb-title \{[^}]*font-weight: 500;/s.test(css));
+  assert.ok(/\.cb-item \{[^}]*height: 30px;/s.test(css));
+  assert.ok(combobox.includes('const ROW_HEIGHT = 30;'));
 });
 
 const failed = checks.filter((item) => !item.ok);

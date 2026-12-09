@@ -1,29 +1,38 @@
 import { createLogger } from './logger.mjs';
 import { getConfig } from './config.mjs';
-import {
-  buildRealtimeAsrUrl,
-  parseRealtimeServerEvent,
-  validateRealtimeAsrSetup,
-} from '../shared/asr-protocol.mjs';
+import { resolveAsrProtocol, validateRealtimeAsrSetup } from '../shared/asr-protocol.mjs';
 import {
   assertCredentialOrigin,
   validateEndpoint,
 } from '../shared/network-policy.mjs';
+import { createRealtimeAsrAdapter } from './realtime-asr-adapters.mjs';
 
 const log = createLogger('realtime-asr');
 const IDLE_CLOSE_MS = 45000;
 const CONNECT_TIMEOUT_MS = 10000;
 
 function isNonRetryableAsrError(message = '') {
-  return /401|403|404|unauthorized|invalid.*key|forbidden|model.*not|invalid_request|鉴权|来源绑定|地址无效|仅允许本机|HTTPS\/WSS|协议无效|缺少百炼 API Key|Whisper HTTP|Whisper 模型/i.test(
+  return /401|403|404|unauthorized|invalid.*key|forbidden|model.*not|invalid_request|鉴权|来源绑定|地址无效|仅允许本机|HTTPS\/WSS|协议无效|缺少.*API Key|缺少 AppID|Whisper HTTP|Whisper 模型|illegal signa|illegal access/i.test(
     String(message),
   );
 }
 
+function createIo(socket) {
+  return {
+    sendJson(payload) {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
+    },
+    sendBinary(buffer) {
+      if (socket.readyState === WebSocket.OPEN) socket.send(buffer);
+    },
+  };
+}
+
 /**
- * Manages per-source DashScope Realtime ASR WebSocket connections for a single
- * audio capture session, serializing overlapping utterances on the same channel
- * so frames never interleave inside the remote audio buffer.
+ * Manages per-source Realtime ASR WebSocket connections for a single audio
+ * capture session, serializing overlapping utterances on the same channel so
+ * frames never interleave inside the remote audio buffer. The vendor specific
+ * handshake / framing lives in realtime-asr-adapters.mjs.
  */
 export function createRealtimeAsrManager({
   sessionId,
@@ -39,7 +48,7 @@ export function createRealtimeAsrManager({
 
   function resolveRealtimeTarget(sampleRate) {
     const config = getConfig();
-    const asr = asrOverride ? { ...config.asr, ...asrOverride } : config.asr;
+    const asr = asrOverride ? { ...config.asr, ...asrOverride } : { ...(config.asr || {}) };
     const setup = validateRealtimeAsrSetup(asr);
     if (!setup.ok) {
       const err = new Error(setup.error);
@@ -47,8 +56,16 @@ export function createRealtimeAsrManager({
       throw err;
     }
 
-    const wsUrl = setup.wsUrl || buildRealtimeAsrUrl(asr.url, asr.model);
-    const endpoint = validateEndpoint(wsUrl, {
+    const protocol = setup.protocol || resolveAsrProtocol(asr);
+    const resolvedSampleRate = Number(sampleRate) || Number(config.audio?.sampleRate) || 16000;
+    const adapter = createRealtimeAsrAdapter({
+      protocol,
+      asr,
+      sampleRate: resolvedSampleRate,
+      baseWsUrl: setup.wsUrl || '',
+    });
+
+    const endpoint = validateEndpoint(adapter.wsUrl, {
       localOnly: config.network?.localOnly === true,
       allowWebSocket: true,
       label: 'ASR',
@@ -61,30 +78,23 @@ export function createRealtimeAsrManager({
       label: 'ASR',
     });
 
-    const headers = { 'OpenAI-Beta': 'realtime=v1' };
-    if (asr.apiKey) headers.Authorization = `Bearer ${asr.apiKey}`;
-    const corpusText = String(asr.prompt || '').trim().slice(0, 1500);
-    const language = String(asr.language || '').trim();
-    const requestTimeoutMs = Math.max(1000, Number(asr.requestTimeoutMs) || 15000);
-
     return {
+      adapter,
       wsUrl: endpoint.toString(),
-      headers,
-      sampleRate: Number(sampleRate) || Number(config.audio?.sampleRate) || 16000,
-      language,
-      corpusText,
-      requestTimeoutMs,
+      headers: adapter.headers || {},
+      requestTimeoutMs: Math.max(1000, Number(asr.requestTimeoutMs) || 15000),
     };
   }
 
   function createBranch(sourceKey) {
     let ws = null;
+    let io = null;
+    let adapter = null;
     let ready = false;
     let connecting = false;
     let connectTimer = null;
     let commitTimer = null;
     let idleTimer = null;
-    let eventSeq = 0;
     let activeTurn = null;
     const queuedTurns = [];
 
@@ -108,54 +118,55 @@ export function createRealtimeAsrManager({
       clearTimeout(commitTimer);
       commitTimer = null;
       const socket = ws;
+      const currentIo = io;
+      const currentAdapter = adapter;
       ws = null;
+      io = null;
+      adapter = null;
       ready = false;
       connecting = false;
-      if (!socket) return;
+      if (!socket) {
+        currentAdapter?.dispose?.();
+        return;
+      }
       try {
         if (reason !== 'error' && socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: 'session.finish' }));
+          currentAdapter?.finish?.(currentIo);
         }
         socket.close();
       } catch {
         /* ignore close failures */
       }
+      currentAdapter?.dispose?.();
     }
 
-    function sendJson(payload) {
-      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-      ws.send(JSON.stringify(payload));
-      return true;
-    }
-
-    function sendPcmBase64(base64Audio) {
-      return sendJson({
-        event_id: `ev_${++eventSeq}`,
-        type: 'input_audio_buffer.append',
-        audio: base64Audio,
-      });
+    function markReady() {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+      connecting = false;
+      ready = true;
+      flushActiveTurn();
+      scheduleIdleClose();
     }
 
     function sendCommitNow(turn) {
       clearTimeout(commitTimer);
       turn.committedAt = Date.now();
-      const timeoutMs = turn.requestTimeoutMs || 15000;
+      const timeoutMs =
+        (turn.requestTimeoutMs || 15000) + Math.max(0, Number(adapter?.commitDelayMs?.()) || 0);
       commitTimer = setTimeout(() => {
         if (activeTurn !== turn) return;
         const err = new Error('ASR Realtime 请求超时');
         failActiveTurn(err, { allowRetry: false });
       }, timeoutMs);
-      sendJson({
-        event_id: `ev_${++eventSeq}`,
-        type: 'input_audio_buffer.commit',
-      });
+      adapter?.commit?.(io);
     }
 
     function flushActiveTurn() {
-      if (!activeTurn || !ready || closed) return;
+      if (!activeTurn || !ready || closed || !adapter || !io) return;
       while (activeTurn.unsentChunks.length) {
         const chunkBase64 = activeTurn.unsentChunks.shift();
-        sendPcmBase64(chunkBase64);
+        adapter.sendAudio(io, chunkBase64);
       }
       if (activeTurn.commitRequested && !activeTurn.committedAt) {
         sendCommitNow(activeTurn);
@@ -208,23 +219,57 @@ export function createRealtimeAsrManager({
       activateNextTurn();
     }
 
+    function completeActiveTurn(parsed) {
+      const turn = activeTurn;
+      if (!turn) return;
+      clearTimeout(commitTimer);
+      commitTimer = null;
+      activeTurn = null;
+      const now = Date.now();
+      const elapsedMs = turn.committedAt ? Math.max(0, now - turn.committedAt) : 0;
+      const firstPartialMs = turn.firstPartialAt
+        ? Math.max(0, turn.firstPartialAt - turn.startedAt)
+        : null;
+      const ageMs = Math.max(0, now - turn.capturedAt);
+      turn.allChunks = [];
+      turn.unsentChunks = [];
+      if (adapter?.closeAfterTurn) closeSocket('turn-completed');
+      onFinal?.({
+        source: turn.source,
+        utteranceId: turn.utteranceId,
+        text: parsed.transcript || '',
+        elapsedMs,
+        firstPartialMs,
+        queueWaitMs: 0,
+        ageMs,
+        capturedAt: turn.capturedAt,
+        speechStartedAt: turn.speechStartedAt,
+        speechEndedAt: turn.speechEndedAt,
+        durationMs: turn.durationMs,
+        speechMs: turn.speechMs,
+        endReason: turn.endReason,
+        rms: turn.rms,
+        peak: turn.peak,
+        clearRevision: turn.clearRevision,
+        interviewerEpoch: turn.interviewerEpoch,
+        usage: parsed.usage || null,
+      });
+      activateNextTurn();
+    }
+
     function handleSocketMessage(raw) {
-      if (closed) return;
+      if (closed || !adapter) return;
       let parsed;
       try {
-        parsed = parseRealtimeServerEvent(raw);
+        parsed = adapter.parseEvent(raw);
       } catch (error) {
         failActiveTurn(error, { allowRetry: false });
         return;
       }
+      if (!parsed) return;
 
-      if (parsed.kind === 'session-updated') {
-        clearTimeout(connectTimer);
-        connectTimer = null;
-        connecting = false;
-        ready = true;
-        flushActiveTurn();
-        scheduleIdleClose();
+      if (parsed.kind === 'ready') {
+        markReady();
         return;
       }
 
@@ -249,40 +294,7 @@ export function createRealtimeAsrManager({
       }
 
       if (parsed.kind === 'completed') {
-        const turn = activeTurn;
-        if (!turn) return;
-        clearTimeout(commitTimer);
-        commitTimer = null;
-        activeTurn = null;
-        const now = Date.now();
-        const elapsedMs = turn.committedAt ? Math.max(0, now - turn.committedAt) : 0;
-        const firstPartialMs = turn.firstPartialAt
-          ? Math.max(0, turn.firstPartialAt - turn.startedAt)
-          : null;
-        const ageMs = Math.max(0, now - turn.capturedAt);
-        turn.allChunks = [];
-        turn.unsentChunks = [];
-        onFinal?.({
-          source: turn.source,
-          utteranceId: turn.utteranceId,
-          text: parsed.transcript,
-          elapsedMs,
-          firstPartialMs,
-          queueWaitMs: 0,
-          ageMs,
-          capturedAt: turn.capturedAt,
-          speechStartedAt: turn.speechStartedAt,
-          speechEndedAt: turn.speechEndedAt,
-          durationMs: turn.durationMs,
-          speechMs: turn.speechMs,
-          endReason: turn.endReason,
-          rms: turn.rms,
-          peak: turn.peak,
-          clearRevision: turn.clearRevision,
-          interviewerEpoch: turn.interviewerEpoch,
-          usage: parsed.usage,
-        });
-        activateNextTurn();
+        completeActiveTurn(parsed);
         return;
       }
 
@@ -306,16 +318,21 @@ export function createRealtimeAsrManager({
       if (activeTurn) activeTurn.requestTimeoutMs = target.requestTimeoutMs;
       connecting = true;
       ready = false;
+      adapter = target.adapter;
 
       let socket;
       try {
         socket = new WebSocket(target.wsUrl, { headers: target.headers });
+        socket.binaryType = 'arraybuffer';
       } catch (error) {
         connecting = false;
+        adapter?.dispose?.();
+        adapter = null;
         failActiveTurn(error, { allowRetry: false });
         return;
       }
       ws = socket;
+      io = createIo(socket);
 
       connectTimer = setTimeout(() => {
         if (ws !== socket) return;
@@ -324,20 +341,13 @@ export function createRealtimeAsrManager({
 
       socket.addEventListener('open', () => {
         if (ws !== socket || closed) return;
-        const transcription = {};
-        if (target.language) transcription.language = target.language;
-        if (target.corpusText) transcription.corpus = { text: target.corpusText };
-        sendJson({
-          event_id: `ev_${++eventSeq}`,
-          type: 'session.update',
-          session: {
-            modalities: ['text'],
-            input_audio_format: 'pcm',
-            sample_rate: target.sampleRate,
-            input_audio_transcription: transcription,
-            turn_detection: null,
-          },
-        });
+        try {
+          adapter?.onOpen?.(io);
+        } catch (error) {
+          failActiveTurn(error, { allowRetry: false });
+          return;
+        }
+        if (adapter?.readyOnOpen) markReady();
       });
 
       socket.addEventListener('message', (event) => {
@@ -359,15 +369,38 @@ export function createRealtimeAsrManager({
       socket.addEventListener('close', (event) => {
         if (ws !== socket) return;
         const wasActive = Boolean(activeTurn);
-        if (wasActive && !closed) {
-          const reason = event.reason || `ASR Realtime 连接已关闭 (${event.code})`;
-          failActiveTurn(new Error(reason), { allowRetry: true });
-        } else {
+        let finalEvent = null;
+        try {
+          finalEvent = adapter?.onClose?.(event) || null;
+        } catch {
+          finalEvent = null;
+        }
+        if (wasActive && !closed && finalEvent?.kind === 'completed') {
+          const currentAdapter = adapter;
           ws = null;
+          io = null;
+          adapter = null;
           ready = false;
           connecting = false;
           clearTimeout(connectTimer);
           connectTimer = null;
+          currentAdapter?.dispose?.();
+          completeActiveTurn(finalEvent);
+          return;
+        }
+        if (wasActive && !closed) {
+          const reason = event.reason || `ASR Realtime 连接已关闭 (${event.code})`;
+          failActiveTurn(new Error(reason), { allowRetry: true });
+        } else {
+          const currentAdapter = adapter;
+          ws = null;
+          io = null;
+          adapter = null;
+          ready = false;
+          connecting = false;
+          clearTimeout(connectTimer);
+          connectTimer = null;
+          currentAdapter?.dispose?.();
         }
       });
     }

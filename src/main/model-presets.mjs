@@ -10,11 +10,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
 import {
+  ALIYUN_ENV_KEYS,
   PRESET_CUSTOM_ID,
   PRESET_CUSTOM_NAME,
+  PRESET_FIELDS,
   PRESET_SECRET_FIELDS,
+  PRESET_SECTIONS,
+  RETIRED_ALIYUN_PRESET_ID,
+  applyEnvGate,
   describePreset,
+  detectEnvCandidates,
   findBuiltinPreset,
+  gatedEnvNames,
   isPresetId,
   listBuiltinPresets,
   sanitizePresetValues,
@@ -32,7 +39,79 @@ export function modelPresetsPath() {
 }
 
 function emptyStore() {
-  return { version: STORE_VERSION, activeId: PRESET_CUSTOM_ID, items: [], secrets: {} };
+  return {
+    version: STORE_VERSION,
+    activeId: PRESET_CUSTOM_ID,
+    items: [],
+    secrets: {},
+    envConsent: {},
+  };
+}
+
+/** 环境变量授权：{ [presetId]: { [变量名]: 'granted' } }；「暂不」不留任何状态 */
+function normalizeEnvConsent(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [presetId, entries] of Object.entries(raw)) {
+    if (!isPresetId(presetId) || !entries || typeof entries !== 'object' || Array.isArray(entries)) {
+      continue;
+    }
+    const target = {};
+    for (const [name, decision] of Object.entries(entries)) {
+      if (!ALIYUN_ENV_KEYS.includes(name) || decision !== 'granted') continue;
+      target[name] = 'granted';
+    }
+    if (Object.keys(target).length) out[presetId] = target;
+  }
+  return out;
+}
+
+function envConsentOf(store, presetId) {
+  const entry = store?.envConsent?.[presetId];
+  return entry && typeof entry === 'object' ? { ...entry } : {};
+}
+
+/** 用户已授权的变量名（可能不是预设原本引用的那个，例如选了 ALI_API_KEY） */
+function grantedEnvName(consent) {
+  return (
+    Object.keys(consent || {}).find(
+      (name) => consent[name] === 'granted' && ALIYUN_ENV_KEYS.includes(name),
+    ) || ''
+  );
+}
+
+/** 某个预设的环境变量授权状态（只回传变量名与决定，不回传值） */
+function describeEnv(store, target) {
+  const consent = envConsentOf(store, target.id);
+  const gated = gatedEnvNames(target.values);
+  const candidates = detectEnvCandidates();
+  const granted = grantedEnvName(consent);
+  return {
+    gated,
+    granted: granted ? [granted] : [],
+    candidates,
+    consent,
+    // 没发现候选变量就不提示；已授权也不再提示（只在切换预设时问一次）
+    needsConsent: !granted && candidates.some((name) => gated.includes(name)),
+  };
+}
+
+/** 只改环境变量引用的 patch：授权了某个变量 → 写成它；否则显式清空 */
+function envRefPatch(values, { override = '' } = {}) {
+  const preset = sanitizePresetValues(values);
+  const chosen = override && ALIYUN_ENV_KEYS.includes(override) ? override : '';
+  const patch = {};
+  for (const section of PRESET_SECTIONS) {
+    const fields = preset[section];
+    if (!fields) continue;
+    for (const field of PRESET_FIELDS[section]) {
+      if (field !== 'apiKeyEnv' && field !== 'embeddingApiKeyEnv') continue;
+      const ref = String(fields[field] || '').trim();
+      if (!ref || !ALIYUN_ENV_KEYS.includes(ref)) continue;
+      patch[section] = { ...(patch[section] || {}), [field]: chosen };
+    }
+  }
+  return Object.keys(patch).length ? patch : null;
 }
 
 function normalizeItems(rawItems) {
@@ -41,7 +120,7 @@ function normalizeItems(rawItems) {
   for (const raw of rawItems) {
     if (!raw || typeof raw !== 'object') continue;
     const id = String(raw.id || '').trim();
-    if (!isPresetId(id)) continue;
+    if (!isPresetId(id) || id === RETIRED_ALIYUN_PRESET_ID) continue;
     if (items.some((item) => item.id === id)) continue;
     items.push({
       id,
@@ -115,6 +194,7 @@ function readStore() {
     activeId: isPresetId(raw.activeId) ? raw.activeId : PRESET_CUSTOM_ID,
     items: normalizeItems(raw.items),
     secrets: normalizeSecrets(raw.secrets),
+    envConsent: normalizeEnvConsent(raw.envConsent),
   };
   cache = { mtimeMs: stat.mtimeMs, size: stat.size, store, warning: '', readOnly: false };
   return { store, warning };
@@ -280,6 +360,8 @@ export function listModelPresets() {
     values: custom?.values || null,
     summary: custom ? describePreset(custom.values) : '还没有保存过自定义配置',
     hasSecret: secretFlags(store, PRESET_CUSTOM_ID),
+    envGated: gatedEnvNames(custom?.values || {}),
+    envConsent: envConsentOf(store, PRESET_CUSTOM_ID),
   });
   for (const builtin of listBuiltinPresets()) {
     items.push({
@@ -290,6 +372,8 @@ export function listModelPresets() {
       values: builtin.values,
       summary: describePreset(builtin.values),
       hasSecret: secretFlags(store, builtin.id),
+      envGated: gatedEnvNames(builtin.values),
+      envConsent: envConsentOf(store, builtin.id),
     });
   }
   for (const item of store.items) {
@@ -302,6 +386,8 @@ export function listModelPresets() {
       values: item.values,
       summary: describePreset(item.values),
       hasSecret: secretFlags(store, item.id),
+      envGated: gatedEnvNames(item.values),
+      envConsent: envConsentOf(store, item.id),
     });
   }
   const activeId = String(config.modelPresets?.activeId || PRESET_CUSTOM_ID);
@@ -311,6 +397,7 @@ export function listModelPresets() {
     warning,
     path: modelPresetsPath(),
     maxUserPresets: MAX_USER_PRESETS,
+    envCandidates: detectEnvCandidates(),
   };
 }
 
@@ -328,6 +415,7 @@ export function saveModelPreset({ id = '', name = '' } = {}) {
     writeStore(store);
     return { ok: true, id: PRESET_CUSTOM_ID, name: PRESET_CUSTOM_NAME };
   }
+  if (targetId === RETIRED_ALIYUN_PRESET_ID) throw new Error('该内置模型预设已移除');
   if (findBuiltinPreset(targetId)) {
     throw new Error('内置预设不可修改，请另存为新的自定义预设');
   }
@@ -352,7 +440,7 @@ export function saveModelPreset({ id = '', name = '' } = {}) {
 
 /**
  * 一键切换：先把当前配置快照进「当前活动预设」，再把目标预设写进配置。失败时回滚预设文件。
- * 当前活动预设是内置预设时不做快照——内置预设只读，转存到「自定义」会覆盖用户自己的配置，
+ * 当前活动预设是内置预设或已移除的内置预设时不做快照，转存到「自定义」会覆盖用户自己的配置，
  * 属于用户数据丢失；此时改动留在当前配置里，用户可显式「另存为预设」或「更新到当前预设」。
  */
 export function applyModelPreset(id) {
@@ -364,8 +452,8 @@ export function applyModelPreset(id) {
   if (!target) throw new Error('未找到指定的模型预设');
 
   const rollback = JSON.stringify(store);
-  const previousIsBuiltin = Boolean(findBuiltinPreset(previousActiveId));
-  const snapshotTarget = previousIsBuiltin ? '' : previousActiveId;
+  const skipSnapshot = previousActiveId === RETIRED_ALIYUN_PRESET_ID || Boolean(findBuiltinPreset(previousActiveId));
+  const snapshotTarget = skipSnapshot ? '' : previousActiveId;
   if (snapshotTarget) {
     const snapshotName =
       snapshotTarget === PRESET_CUSTOM_ID
@@ -377,8 +465,16 @@ export function applyModelPreset(id) {
   store.activeId = target.id;
   writeStore(store);
 
+  // 环境变量引用要先得到用户授权：未授权的引用显式清空，Key 不会被悄悄用上；
+  // 已授权的（可能是名单里的另一个变量）则统一写成用户选定的那个
+  const envChosen = grantedEnvName(envConsentOf(store, target.id));
+  const gatedValues = applyEnvGate(target.values, {
+    granted: envChosen ? [envChosen] : [],
+    override: envChosen,
+  });
+
   try {
-    applyModelPresetValues(target.values, target.secrets);
+    applyModelPresetValues(gatedValues, target.secrets);
     saveConfig({ modelPresets: { activeId: target.id } });
   } catch (error) {
     try {
@@ -395,8 +491,65 @@ export function applyModelPreset(id) {
     name: target.name,
     builtin: target.builtin,
     snapshotSavedTo: snapshotTarget || null,
-    snapshotSkipped: previousIsBuiltin,
+    snapshotSkipped: skipSnapshot,
     warnings: target.warnings,
+    env: describeEnv(store, target),
+  };
+}
+
+/**
+ * 记录用户对环境变量的决定，并同步当前配置里的引用：
+ *   granted = true  → 只把变量名写进配置（Key 运行时从环境变量读，不落盘）；
+ *   granted = false → 不留任何状态、引用清空；下次切换到该预设时会再问一次。
+ */
+export function setModelPresetEnvConsent({ presetId = '', envName = '', granted = false } = {}) {
+  const { store } = readStore();
+  const target = resolvePreset(store, presetId);
+  if (!target) throw new Error('未找到指定的模型预设');
+  const gated = gatedEnvNames(target.values);
+  if (!gated.length) throw new Error(`预设「${target.name}」没有引用需要授权的环境变量`);
+  const wanted = String(envName || '').trim();
+  let consent = {};
+  if (granted) {
+    if (!ALIYUN_ENV_KEYS.includes(wanted)) throw new Error('这个环境变量不在允许授权的名单里');
+    if (!detectEnvCandidates({ names: [wanted] }).length) {
+      throw new Error(`未找到环境变量 ${wanted}，请先在系统中设置它`);
+    }
+    consent = { [wanted]: 'granted' };
+  }
+  const next = { ...(store.envConsent || {}) };
+  if (Object.keys(consent).length) next[target.id] = consent;
+  else delete next[target.id];
+  store.envConsent = next;
+  writeStore(store);
+  const patch = envRefPatch(target.values, { override: granted ? wanted : '' });
+  if (patch) saveConfig(patch);
+  return {
+    ok: true,
+    presetId: target.id,
+    envName: wanted,
+    granted: Boolean(granted),
+    env: describeEnv(store, target),
+    presets: listModelPresets(),
+  };
+}
+
+/** 取消授权：清掉决定并把当前配置里的环境变量引用清空（之后可重新授权） */
+export function revokeModelPresetEnv({ presetId = '' } = {}) {
+  const { store } = readStore();
+  const target = resolvePreset(store, presetId);
+  if (!target) throw new Error('未找到指定的模型预设');
+  const next = { ...(store.envConsent || {}) };
+  delete next[target.id];
+  store.envConsent = next;
+  writeStore(store);
+  const patch = envRefPatch(target.values, {});
+  if (patch) saveConfig(patch);
+  return {
+    ok: true,
+    presetId: target.id,
+    env: describeEnv(store, target),
+    presets: listModelPresets(),
   };
 }
 

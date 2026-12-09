@@ -4,9 +4,15 @@ import {
   validateShortcutMap,
 } from '../shared/accelerators.mjs';
 import {
+  asrProtocolOptionLabel,
+  asrProtocolShortLabel,
+  isExperimentalAsrProtocol,
   isRealtimeAsrConfig,
+  resolveAsrProtocol,
   validateRealtimeAsrSetup,
 } from '../shared/asr-protocol.mjs';
+import { findProviderByUrl, providerOptions } from '../shared/service-providers.mjs';
+import { createCombobox, shortUrl } from './combobox.js';
 import {
   formatDurationCompact,
   formatStageTimingSummary,
@@ -2286,6 +2292,8 @@ function hasUnsavedServiceEdits() {
     ($('asrProtocol')?.value || 'auto') !== (cfg.asr?.protocol || 'auto') ||
     $('asrUrl')?.value.trim() !== (cfg.asr?.url || '') ||
     $('asrModel')?.value.trim() !== (cfg.asr?.model || '') ||
+    $('asrAppId')?.value.trim() !== (cfg.asr?.appId || '') ||
+    $('asrResourceId')?.value.trim() !== (cfg.asr?.resourceId || '') ||
     Boolean($('asrApiKey')?.value.trim()) ||
     pendingKeyClears.asr;
   return llmChanged || asrChanged;
@@ -2352,7 +2360,70 @@ function isLoopbackInputUrl(rawUrl) {
   }
 }
 
+const ASR_PRESETS = {
+  dashscope: {
+    protocol: 'dashscope-realtime',
+    url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    urlPattern: /(aliyuncs\.com|dashscope|^wss?:)/i,
+    model: 'qwen3-asr-flash-realtime',
+    modelPattern: /qwen|realtime/i,
+    cloud: true,
+  },
+  local: {
+    protocol: 'whisper-http',
+    url: 'http://127.0.0.1:8080/inference',
+    urlPattern: /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])([:/]|$).*\/inference$/i,
+    model: 'large-v3-turbo',
+    modelPattern: /^(whisper|large-v|medium|small|base|tiny|ggml)/i,
+    cloud: false,
+  },
+  'openai-realtime': {
+    protocol: 'openai-realtime',
+    url: 'wss://api.openai.com/v1/realtime?intent=transcription',
+    urlPattern: /api\.openai\.com\S*realtime|intent=transcription/i,
+    model: 'gpt-live-transcribe',
+    modelPattern: /transcribe|realtime/i,
+    cloud: true,
+  },
+  'volcengine-realtime': {
+    protocol: 'volcengine-realtime',
+    url: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel',
+    urlPattern: /openspeech\.bytedance\.com|\/api\/v\d+\/sauc\//i,
+    model: 'bigmodel',
+    modelPattern: /bigmodel|seed/i,
+    cloud: true,
+  },
+  'xfyun-realtime': {
+    protocol: 'xfyun-realtime',
+    url: 'wss://rtasr.xfyun.cn/v1/ws',
+    urlPattern: /xfyun\.cn/i,
+    model: '',
+    modelPattern: /^$/,
+    cloud: true,
+    needsAppId: true,
+  },
+};
+
+const ASR_PRESET_MODELS = new Set([
+  'qwen3-asr-flash-realtime',
+  'large-v3-turbo',
+  'whisper-1',
+  'gpt-live-transcribe',
+  'bigmodel',
+]);
+
+/** 转写协议下拉的文字以 shared/asr-protocol.mjs 为准（推荐 / 实验性 标记不写死在 HTML 里） */
+function syncAsrProtocolOptions() {
+  const select = $('asrProtocol');
+  if (!select) return;
+  for (const option of Array.from(select.options)) {
+    const text = asrProtocolOptionLabel(option.value);
+    if (text && option.textContent !== text) option.textContent = text;
+  }
+}
+
 function updateAsrProtocolUi(configOverride = null) {
+  syncAsrProtocolOptions();
   const banner = $('asrProtocolHint');
   const urlInput = $('asrUrl');
   const modelInput = $('asrModel');
@@ -2366,17 +2437,20 @@ function updateAsrProtocolUi(configOverride = null) {
     protocol,
     url,
     model,
+    appId: $('asrAppId')?.value.trim() || String(activeCfg?.asr?.appId || ''),
+    resourceId: $('asrResourceId')?.value.trim() || String(activeCfg?.asr?.resourceId || ''),
     apiKey: inputKey || (hasRetainedKey ? '__retained__' : ''),
   };
 
+  const resolved = resolveAsrProtocol(draftAsr);
   const realtime = isRealtimeAsrConfig(draftAsr);
   if (urlInput) {
-    urlInput.placeholder = realtime
-      ? 'https://dashscope.aliyuncs.com/compatible-mode/v1 或 wss://.../realtime'
-      : 'http://127.0.0.1:8080/inference';
+    urlInput.placeholder = realtime ? 'wss:// 实时地址，或服务商 Base URL' : 'http://127.0.0.1:8080/inference';
   }
   if (modelInput) {
-    modelInput.placeholder = realtime ? 'qwen3-asr-flash-realtime' : 'large-v3-turbo 或 whisper-1';
+    modelInput.placeholder = realtime
+      ? 'qwen3-asr-flash-realtime / gpt-live-transcribe / bigmodel'
+      : 'large-v3-turbo 或 whisper-1';
   }
   if (!banner) return;
 
@@ -2385,27 +2459,36 @@ function updateAsrProtocolUi(configOverride = null) {
     protocol !== (savedAsr.protocol || 'auto') ||
     url !== (savedAsr.url || '') ||
     model !== (savedAsr.model || '') ||
+    (draftAsr.appId || '') !== String(savedAsr.appId || '') ||
+    (draftAsr.resourceId || '') !== String(savedAsr.resourceId || '') ||
     Boolean(inputKey) ||
     pendingKeyClears.asr;
+
+  const experimentalNote = isExperimentalAsrProtocol(resolved)
+    ? '实验性协议：只验证过协议帧，尚未跑通端到端，建议先点“验证接口”确认。'
+    : '';
 
   if (realtime) {
     const setup = validateRealtimeAsrSetup(draftAsr);
     if (!setup.ok) {
       banner.className = 'asr-protocol-banner warn';
-      banner.textContent = `${setup.error}。${setup.hint}`;
+      banner.textContent = `${setup.error}。${setup.hint}${experimentalNote ? ` ${experimentalNote}` : ''}`;
       return;
     }
-    banner.className = 'asr-protocol-banner ok';
-    banner.textContent = `百炼实时将连接：${setup.wsUrl}${
+    banner.className = experimentalNote ? 'asr-protocol-banner ok exp' : 'asr-protocol-banner ok';
+    banner.textContent = `${asrProtocolShortLabel(resolved)}将连接：${setup.wsUrl}${
       unsaved ? '（已修改，请点击右下角“保存”后生效）' : '（配置格式有效，可直接收音或在“模型与简历”点击“验证接口”）'
-    }`;
+    }${experimentalNote ? ` ${experimentalNote}` : ''}`;
     return;
   }
 
-  if (/(aliyuncs\.com|dashscope|^wss?:)/i.test(url) || /qwen.*asr|realtime/i.test(model)) {
+  if (
+    /(aliyuncs\.com|dashscope|bytedance\.com|xfyun\.cn|intent=transcription|^wss?:)/i.test(url) ||
+    /qwen.*asr|realtime|gpt-live-transcribe|bigmodel/i.test(model)
+  ) {
     banner.className = 'asr-protocol-banner warn';
     banner.textContent =
-      '当前协议为 Whisper HTTP，但接口地址或模型像是百炼实时；如需流式转写，请切回“阿里云百炼实时”或“自动识别”。';
+      '当前协议为 Whisper HTTP，但接口地址或模型像是实时流式协议；如需流式转写，请把转写协议切到对应厂商或“自动识别”。';
     return;
   }
 
@@ -2415,51 +2498,229 @@ function updateAsrProtocolUi(configOverride = null) {
   }`;
 }
 
-function applyAsrPreset(preset) {
+function applyAsrPreset(preset, provider = null) {
   markSettingsDirty();
-  const url = $('asrUrl')?.value.trim() || '';
-  const model = $('asrModel')?.value.trim() || '';
-  if (preset === 'dashscope') {
-    if ($('asrProtocol')) $('asrProtocol').value = 'dashscope-realtime';
-    if (!/(aliyuncs\.com|dashscope|^wss?:)/i.test(url)) {
-      $('asrUrl').value = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+  const urlInput = $('asrUrl');
+  const modelInput = $('asrModel');
+  const url = urlInput?.value.trim() || '';
+  const model = modelInput?.value.trim() || '';
+  const spec = ASR_PRESETS[preset] || null;
+
+  if (!spec) {
+    // 只带默认模型的 HTTP 服务商（Groq / 硅基流动 / faster-whisper-server …）
+    if ($('asrProtocol')) $('asrProtocol').value = 'whisper-http';
+    const fallbackModel = String(provider?.model || '').trim();
+    if (fallbackModel && (!model || ASR_PRESET_MODELS.has(model))) {
+      modelInput.value = fallbackModel;
     }
-    if (!model || /^(whisper|large-v|medium|small|base|tiny|ggml)/i.test(model)) {
-      $('asrModel').value = 'qwen3-asr-flash-realtime';
-    }
-    if (!$('asrLanguage').value.trim()) {
-      $('asrLanguage').value = 'zh';
-    }
-    $('asrAutoStartLocal').checked = false;
-    $('networkLocalOnly').checked = false;
-    renderNetworkHint({
-      ...(state?.config || {}),
-      llm: { ...(state?.config?.llm || {}), baseUrl: $('llmBaseUrl').value.trim() },
-      asr: { ...(state?.config?.asr || {}), url: $('asrUrl').value.trim() },
-      vision: { ...(state?.config?.vision || {}), baseUrl: $('visionBaseUrl').value.trim() },
-      network: { ...(state?.config?.network || {}), localOnly: false },
-    });
+    $('asrAutoStartLocal').checked = isLoopbackInputUrl(url);
     updateAsrProtocolUi();
-    const hasKey = Boolean($('asrApiKey').value.trim()) || (Boolean(state?.config?.asr?.hasApiKey) && !pendingKeyClears.asr);
-    if (!hasKey) $('asrApiKey')?.focus();
-    toast(
-      hasKey
-        ? '已切换为百炼实时默认参数，请核对接口地址后点击保存'
-        : '已填入百炼实时默认参数；如用专有空间请改接口地址，并填入 API Key 后点击保存',
-    );
+    toast('已填入该服务商的默认参数，请核对后点击保存');
     return;
   }
 
-  if ($('asrProtocol')) $('asrProtocol').value = 'whisper-http';
-  if (!isLoopbackInputUrl(url) || !/\/inference$/i.test(url)) {
-    $('asrUrl').value = 'http://127.0.0.1:8080/inference';
-  }
-  if (!model || /qwen|realtime/i.test(model)) {
-    $('asrModel').value = 'large-v3-turbo';
-  }
-  $('asrAutoStartLocal').checked = true;
+  if ($('asrProtocol')) $('asrProtocol').value = spec.protocol;
+  if (!spec.urlPattern.test(url)) urlInput.value = spec.url;
+  syncModelLists();
+  if (spec.model === '') modelInput.value = '';
+  else if (!spec.modelPattern.test(model)) modelInput.value = spec.model;
+  if (!$('asrLanguage').value.trim()) $('asrLanguage').value = 'zh';
+  $('asrAutoStartLocal').checked = !spec.cloud;
+  if (spec.cloud) $('networkLocalOnly').checked = false;
+  renderNetworkHint({
+    ...(state?.config || {}),
+    llm: { ...(state?.config?.llm || {}), baseUrl: $('llmBaseUrl').value.trim() },
+    asr: { ...(state?.config?.asr || {}), url: $('asrUrl').value.trim() },
+    vision: { ...(state?.config?.vision || {}), baseUrl: $('visionBaseUrl').value.trim() },
+    network: { ...(state?.config?.network || {}), localOnly: !spec.cloud },
+  });
   updateAsrProtocolUi();
-  toast('已切回本机 Whisper HTTP 默认参数，请点击保存');
+
+  const hasKey =
+    Boolean($('asrApiKey').value.trim()) ||
+    (Boolean(state?.config?.asr?.hasApiKey) && !pendingKeyClears.asr);
+  if (spec.needsAppId && !$('asrAppId')?.value.trim()) {
+    $('asrAppId')?.focus();
+    toast('已填入讯飞实时默认参数；还需要填写 AppID 与 API Key 后点击保存');
+    return;
+  }
+  if (spec.cloud && !hasKey) {
+    $('asrApiKey')?.focus();
+    toast('已填入默认参数；请填入 API Key 后点击保存');
+    return;
+  }
+  toast('已切换默认参数，请核对接口地址后点击保存');
+}
+
+/* ---------- Base URL 候选（服务商小表）与「获取可用模型」 ---------- */
+const MODEL_FETCH_FIELDS = [
+  {
+    service: 'llm',
+    urlId: 'llmBaseUrl',
+    keyId: 'llmApiKey',
+    modelId: 'llmModel',
+    btnId: 'btnFetchLlmModels',
+    hintId: 'llmModelsHint',
+    purpose: '对话',
+  },
+  {
+    service: 'asr',
+    urlId: 'asrUrl',
+    keyId: 'asrApiKey',
+    modelId: 'asrModel',
+    btnId: 'btnFetchAsrModels',
+    hintId: 'asrModelsHint',
+    purpose: '语音识别',
+  },
+  {
+    service: 'vision',
+    urlId: 'visionBaseUrl',
+    keyId: 'visionApiKey',
+    modelId: 'visionModel',
+    btnId: 'btnFetchVisionModels',
+    hintId: 'visionModelsHint',
+    purpose: '视觉',
+  },
+  {
+    service: 'embedding',
+    urlId: 'knowledgeEmbeddingBaseUrl',
+    keyId: 'knowledgeEmbeddingApiKey',
+    modelId: 'knowledgeEmbeddingModel',
+    btnId: 'btnFetchEmbeddingModels',
+    hintId: 'embeddingModelsHint',
+    purpose: '向量',
+  },
+];
+
+const modelLists = new Map();
+
+function modelListBaseUrl(field) {
+  const url = $(field.urlId)?.value.trim() || '';
+  if (url || field.service !== 'vision') return url;
+  return $('llmBaseUrl')?.value.trim() || '';
+}
+
+function syncModelLists() {
+  for (const field of MODEL_FETCH_FIELDS) {
+    const entry = modelLists.get(field.service);
+    if (!entry || entry.baseUrl === modelListBaseUrl(field)) continue;
+    modelLists.delete(field.service);
+    field.closeModelList?.();
+    setModelsHint(field, '');
+  }
+}
+
+const URL_EMPTY_TEXT = '没有匹配的服务商，可以直接输入地址';
+const MODEL_EMPTY_TEXT = '没有匹配的模型，可以直接输入模型名';
+
+function isLoopbackUrl(url) {
+  return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])([:/]|$)/i.test(String(url || ''));
+}
+
+const CANDIDATE_GROUP_ORDER = ['云端', '本机'];
+
+/** 服务商小表 → 自绘下拉的选项：名称在左，地址灰色小字在右，云端 / 本机分组 */
+function baseUrlOptions(kind) {
+  return providerOptions(kind)
+    .map((item) => ({
+      value: item.baseUrl,
+      title: item.name,
+      badge: item.badge || '',
+      hint: shortUrl(item.baseUrl),
+      group: isLoopbackUrl(item.baseUrl) ? '本机' : '云端',
+      keywords: [item.name, ...(item.aliases || []), item.baseUrl].join(' '),
+    }))
+    .sort(
+      (left, right) =>
+        CANDIDATE_GROUP_ORDER.indexOf(left.group) - CANDIDATE_GROUP_ORDER.indexOf(right.group),
+    );
+}
+
+/** 给四个 Base URL 与四个模型输入框挂上自绘下拉 */
+function setupComboboxes() {
+  for (const id of ['llmBaseUrl', 'visionBaseUrl', 'knowledgeEmbeddingBaseUrl']) {
+    createCombobox($(id), { getOptions: () => baseUrlOptions('chat'), emptyText: URL_EMPTY_TEXT });
+  }
+  createCombobox($('asrUrl'), { getOptions: () => baseUrlOptions('asr'), emptyText: URL_EMPTY_TEXT });
+  for (const field of MODEL_FETCH_FIELDS) {
+    field.closeModelList = createCombobox($(field.modelId), {
+      getOptions: () => {
+        const entry = modelLists.get(field.service);
+        return entry && entry.baseUrl === modelListBaseUrl(field) ? entry.options : [];
+      },
+      emptyText: MODEL_EMPTY_TEXT,
+    });
+    $(field.urlId)?.addEventListener('input', syncModelLists);
+    $(field.urlId)?.addEventListener('change', syncModelLists);
+  }
+}
+
+function setModelsHint(field, text, bad = false) {
+  const hint = $(field.hintId);
+  if (!hint) return;
+  hint.textContent = text;
+  hint.classList.toggle('bad', bad);
+}
+
+/**
+ * 用表单里当前的地址和 Key 拉取可用模型，填进模型输入框的候选列表。
+ * 已保存的 Key 要发到别的地址时，主进程先返回 needsConfirm，这里确认后再重试。
+ */
+async function fetchModelsFor(field) {
+  syncModelLists();
+  const baseUrl = modelListBaseUrl(field);
+  const readKey = () => $(field.keyId)?.value.trim() || '';
+  const apiKey = readKey();
+  if (!baseUrl) {
+    setModelsHint(field, '请先填写接口地址', true);
+    $(field.urlId)?.focus();
+    return;
+  }
+  const { service } = field;
+  const request = { baseUrl, options: modelLists.get(service)?.options || [] };
+  modelLists.set(service, request);
+  const isCurrent = () =>
+    modelLists.get(service) === request &&
+    baseUrl === modelListBaseUrl(field) &&
+    apiKey === readKey();
+  setModelsHint(field, '正在获取模型列表…');
+  try {
+    let res = await window.api.listServiceModels({ service, baseUrl, apiKey });
+    if (!isCurrent()) return;
+    if (res?.needsConfirm) {
+      const ok = await confirmDialog({
+        title: '把 API Key 发送到新的地址？',
+        message: `${res.error}\n\n只有确认后才会发送；取消则不会发起任何请求。`,
+        confirmText: '继续发送',
+        cancelText: '取消',
+        danger: true,
+      });
+      if (!isCurrent()) return;
+      if (!ok) {
+        setModelsHint(field, '已取消，没有发起请求');
+        return;
+      }
+      res = await window.api.listServiceModels({ service, baseUrl, apiKey, confirmed: true });
+      if (!isCurrent()) return;
+    }
+    if (!res?.ok) {
+      setModelsHint(field, res?.error || '获取失败', true);
+      return;
+    }
+    request.options = res.models.map((id) => ({ value: id, title: id, keywords: id }));
+    field.closeModelList?.();
+    const modelInput = $(field.modelId);
+    if (modelInput && !modelInput.value.trim() && res.models.length === 1) {
+      modelInput.value = res.models[0];
+      markSettingsDirty();
+    }
+    const parts = [`已获取 ${res.total} 个模型`];
+    if (res.filtered) parts.push(`其中 ${res.matched} 个符合「${field.purpose}」用途`);
+    if (res.truncated) parts.push('列表过长，只显示前 400 个');
+    setModelsHint(field, `${parts.join('，')}；点模型输入框可选择，也可以手动填写。`);
+  } catch (error) {
+    if (isCurrent()) setModelsHint(field, `获取失败：${error.message}`, true);
+  }
 }
 
 function applyLocalServicePreset() {
@@ -2484,6 +2745,7 @@ function applyLocalServicePreset() {
   $('asrAutoStartLocal').checked = true;
   $('asrAutoStopLocal').checked = true;
   $('networkLocalOnly').checked = true;
+  syncModelLists();
   renderNetworkHint({
     ...(state?.config || {}),
     llm: { ...(state?.config?.llm || {}), baseUrl: $('llmBaseUrl').value.trim() },
@@ -3523,6 +3785,8 @@ function populateSettingsForm(cfg) {
   $('asrApiKey').value = '';
   setKeyStatus('asr', cfg);
   $('asrModel').value = cfg.asr.model;
+  $('asrAppId').value = cfg.asr.appId || '';
+  $('asrResourceId').value = cfg.asr.resourceId || '';
   $('asrLanguage').value = cfg.asr.language;
   $('asrMergeShort').checked = cfg.asr.mergeShortSegments !== false;
   $('asrHallucinationFilter').checked = cfg.asr.hallucinationFilter !== false;
@@ -3580,6 +3844,7 @@ function populateSettingsForm(cfg) {
   }
   updateCaptureUi();
   updateAsrProtocolUi();
+  syncModelLists();
   renderKnowledgePositionOptions();
 }
 
@@ -3969,6 +4234,8 @@ async function saveSettingsFromUi({ closeAfter = true } = {}) {
     protocol: $('asrProtocol').value,
     url: $('asrUrl').value.trim(),
     model: $('asrModel').value.trim(),
+    appId: $('asrAppId').value.trim(),
+    resourceId: $('asrResourceId').value.trim(),
     language: $('asrLanguage').value.trim(),
     mergeShortSegments: $('asrMergeShort').checked,
     hallucinationFilter: $('asrHallucinationFilter').checked,
@@ -4385,8 +4652,18 @@ function bind() {
   $('btnEnsureAsr').onclick = ensureLocalAsr;
   $('btnAsrDashscopePreset')?.addEventListener('click', () => applyAsrPreset('dashscope'));
   $('btnAsrLocalPreset')?.addEventListener('click', () => applyAsrPreset('local'));
+  setupComboboxes();
+  for (const field of MODEL_FETCH_FIELDS) {
+    $(field.btnId)?.addEventListener('click', () => void fetchModelsFor(field));
+  }
+  // 从候选里选中某个服务商时，连带把转写协议 / 默认模型等参数切过去
+  $('asrUrl')?.addEventListener('change', () => {
+    const provider = findProviderByUrl('asr', $('asrUrl')?.value || '');
+    if (!provider) return;
+    applyAsrPreset(provider.preset || 'http', provider);
+  });
   $('asrProtocol')?.addEventListener('change', () => updateAsrProtocolUi());
-  for (const id of ['asrUrl', 'asrApiKey', 'asrModel']) {
+  for (const id of ['asrUrl', 'asrApiKey', 'asrModel', 'asrAppId', 'asrResourceId']) {
     $(id)?.addEventListener('input', () => updateAsrProtocolUi());
   }
   els.answerModeSelect?.addEventListener('change', async () => {
@@ -4659,6 +4936,7 @@ function bind() {
     if ($('knowledgeEmbeddingBaseUrl')) {
       $('knowledgeEmbeddingBaseUrl').value = 'http://127.0.0.1:11434/v1';
     }
+    syncModelLists();
     if ($('knowledgeEmbeddingModel')) $('knowledgeEmbeddingModel').value = 'bge-m3';
     if ($('knowledgeEmbeddingReuseLlmKey')) $('knowledgeEmbeddingReuseLlmKey').checked = false;
     markKeyForClear('embedding');

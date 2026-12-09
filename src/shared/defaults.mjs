@@ -1,6 +1,6 @@
 export const DEFAULT_CONFIG = {
   llm: {
-    baseUrl: 'https://api.openai.com/v1',
+    baseUrl: 'http://127.0.0.1:8080/v1',
     apiKey: '',
     apiKeyOrigin: '',
     // 可选：改用环境变量提供 Key（填变量名，如 DASHSCOPE_API_KEY）；需用户在模型配置页授权后才生效
@@ -85,6 +85,8 @@ export const DEFAULT_CONFIG = {
     apiKeyOrigin: '',
     apiKeyEnv: '',
     model: 'whisper-1',
+    appId: '',
+    resourceId: '',
     language: 'zh',
     prompt: '',
     hallucinationFilter: true,

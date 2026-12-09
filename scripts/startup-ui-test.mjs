@@ -14,7 +14,7 @@ function watchErrors(win, errors, label) {
   });
 }
 
-export async function runStartupUiTest({ mainWindow, getWorkspaceWindow }) {
+export async function runStartupUiTest({ mainWindow, getWorkspaceWindow, pushState }) {
   const errors = [];
   const result = {};
   const step = async (name, fn) => {
@@ -92,16 +92,73 @@ export async function runStartupUiTest({ mainWindow, getWorkspaceWindow }) {
     );
   });
 
-  await step('updatesWithoutRepository', () =>
-    workspace.webContents.executeJavaScript(`(async () => {
-      const ctx = window.__ID_WORKSPACE__.ctx;
-      if (ctx.getState()?.projectUrl) return true;
-      await ctx.navigate('about');
-      const checkButton = document.getElementById('aboutCheckUpdate');
-      const result = await window.api.checkUpdate();
-      return !checkButton && result?.reason === 'unconfigured';
-    })()`),
-  );
+  // 3.5) 悬浮窗「面试设置」面板：默认收起，点齿轮展开，改动写进配置，Esc 收起
+  await step('overlaySettings', async () => {
+    const before = await mainWindow.webContents.executeJavaScript(
+      "document.getElementById('overlaySettings').hidden",
+    );
+    await mainWindow.webContents.executeJavaScript("document.getElementById('btnOverlaySettings').click()");
+    await sleep(400);
+    const opened = await mainWindow.webContents.executeJavaScript(`(() => ({
+      hidden: document.getElementById('overlaySettings').hidden,
+      answer: document.getElementById('ovAnswerMode').value,
+      capture: document.getElementById('ovCaptureMode').value,
+      keep: document.getElementById('ovKeepRecording').checked,
+      candidateOptions: document.getElementById('ovCandidate').options.length,
+      session: document.getElementById('ovSessionTitle').textContent,
+    }))()`);
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      const el = document.getElementById('ovAnswerMode');
+      el.value = 'profile-llm';
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await sleep(700);
+    const afterAnswer = await mainWindow.webContents.executeJavaScript(
+      "window.api.getState().then((s) => s.config.llm.answerMode)",
+    );
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      const el = document.getElementById('ovKeepRecording');
+      el.checked = true;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await sleep(700);
+    const afterKeep = await mainWindow.webContents.executeJavaScript(
+      "window.api.getState().then((s) => s.config.recording.keepEnabled)",
+    );
+    await mainWindow.webContents.executeJavaScript(
+      "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))",
+    );
+    await sleep(300);
+    const closed = await mainWindow.webContents.executeJavaScript(
+      "document.getElementById('overlaySettings').hidden",
+    );
+    return { before, opened, afterAnswer, afterKeep, closed };
+  });
+
+  // 4) 未配置项目地址时：关于页隐藏「检查更新」，checkUpdate 返回 unconfigured。
+  //    package.json 里已经配了 repository，所以用主进程环境变量临时置空 + 重新推送状态来模拟。
+  await step('updatesWithoutRepository', async () => {
+    const configured = await workspace.webContents.executeJavaScript(
+      "window.api.getState().then((s) => s?.projectUrl || '')",
+    );
+    process.env.INTERVIEW_ASSISTANT_TEST_UPDATE_REPO = '';
+    try {
+      pushState?.();
+      const unconfigured = await workspace.webContents.executeJavaScript(`(async () => {
+        const ctx = window.__ID_WORKSPACE__.ctx;
+        const fresh = await window.api.getState();
+        if (fresh?.projectUrl) return { projectUrl: fresh.projectUrl, ok: false };
+        await ctx.navigate('about');
+        const checkButton = document.getElementById('aboutCheckUpdate');
+        const result = await window.api.checkUpdate();
+        return { projectUrl: '', ok: !checkButton && result?.reason === 'unconfigured' };
+      })()`);
+      return { configured, ...unconfigured };
+    } finally {
+      delete process.env.INTERVIEW_ASSISTANT_TEST_UPDATE_REPO;
+      pushState?.();
+    }
+  });
 
   const buttons = result.overlayButtons || {};
   const closeClick = result.closeOverlayClick || {};
@@ -115,7 +172,17 @@ export async function runStartupUiTest({ mainWindow, getWorkspaceWindow }) {
     ['点「关闭悬浮窗」后悬浮窗隐藏', closeClick.overlayVisible === false],
     ['点「关闭悬浮窗」后工作台可见', closeClick.workspaceVisible === true],
     ['调试钩子能打开设置', result.hookOpensSettings === true],
-    ['未配置项目地址时无法检查更新', result.updatesWithoutRepository === true],
+    [
+      '已配置项目地址时能读到项目地址',
+      typeof result.updatesWithoutRepository?.configured === 'string' &&
+        result.updatesWithoutRepository.configured.startsWith('https://github.com/'),
+    ],
+    ['未配置项目地址时无法检查更新', result.updatesWithoutRepository?.ok === true],
+    ['悬浮窗设置面板默认收起', result.overlaySettings?.before === true],
+    ['点齿轮展开悬浮窗设置面板', result.overlaySettings?.opened?.hidden === false],
+    ['面板里改回答模式会写进配置', result.overlaySettings?.afterAnswer === 'profile-llm'],
+    ['面板里改录音开关会写进配置', result.overlaySettings?.afterKeep === true],
+    ['按 Esc 收起悬浮窗设置面板', result.overlaySettings?.closed === true],
   ];
   const failed = checks.filter(([, pass]) => !pass).map(([name]) => name);
   const rendererErrors = errors.filter(

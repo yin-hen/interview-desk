@@ -8,6 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
 
+import { buildVolcengineFrame, parseVolcengineFrame } from '../src/main/realtime-asr-adapters.mjs';
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tempRoot = fs.realpathSync(os.tmpdir());
 const tempProfile = fs.mkdtempSync(path.join(tempRoot, 'interview-assistant-realtime-test-'));
@@ -38,6 +40,7 @@ function encodeWsFrame(opcode, payload = Buffer.alloc(0)) {
 function createMockRealtimeServer() {
   let connSeq = 0;
   let forceDropTurnOnce = false;
+  let firstVolcTurnConnection = 0;
   const connections = [];
   const sockets = new Set();
 
@@ -83,7 +86,28 @@ function createMockRealtimeServer() {
       if (!socket.destroyed) socket.write(encodeWsFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8')));
     };
 
-    sendJson({ type: 'session.created', session: { id: `sess_${conn.id}` } });
+    const volcengine = req.url === '/api/v3/sauc/bigmodel';
+    if (!volcengine) sendJson({ type: 'session.created', session: { id: `sess_${conn.id}` } });
+
+    function handleClientBinary(buffer) {
+      if (!volcengine) return;
+      const frame = parseVolcengineFrame(buffer);
+      const sendResult = (result, flags = 0) => socket.write(encodeWsFrame(0x2, buildVolcengineFrame({
+        messageType: 9,
+        serialization: 1,
+        flags,
+        payload: Buffer.from(JSON.stringify({ result })),
+      })));
+      if (frame.messageType === 1) {
+        conn.sessionUpdates.push(frame.json);
+        sendResult({});
+      }
+      if (frame.messageType === 2 && frame.isLast) {
+        conn.commits += 1;
+        if (!firstVolcTurnConnection) firstVolcTurnConnection = conn.id;
+        if (conn.commits === 1) sendResult({ text: conn.id === firstVolcTurnConnection ? '第一轮' : '' }, 2);
+      }
+    }
 
     let recvBuf = Buffer.alloc(0);
     let fragOpcode = 0;
@@ -183,10 +207,11 @@ function createMockRealtimeServer() {
         } else {
           fragChunks.push(data);
         }
-        if (fin && fragOpcode === 0x1) {
-          const fullText = Buffer.concat(fragChunks).toString('utf8');
+        if (fin) {
+          const message = Buffer.concat(fragChunks);
           fragChunks = [];
-          handleClientText(fullText);
+          if (fragOpcode === 0x1) handleClientText(message.toString('utf8'));
+          if (fragOpcode === 0x2) handleClientBinary(message);
         }
       }
     });
@@ -442,6 +467,34 @@ app.whenReady().then(async () => {
 
   realtime.close();
   await delay(80);
+
+  // Binary handshake and two queued utterances through the actual WebSocket client.
+  const volcAsr = {
+    protocol: 'volcengine-realtime', url: `ws://127.0.0.1:${port}/api/v3/sauc/bigmodel`,
+    model: 'bigmodel', apiKey: 'local-volc-test-key', apiKeyAction: 'replace', requestTimeoutMs: 1000,
+  };
+  saveConfig({ asr: volcAsr });
+  const volcVerified = await verifyAsrService(getConfig());
+  assert.equal(volcVerified.ok, true, volcVerified.error);
+  const volcFinals = [];
+  const volcErrors = [];
+  const volc = createRealtimeAsrManager({
+    onFinal: ({ text }) => volcFinals.push(text),
+    onError: (error) => volcErrors.push(error.message),
+  });
+  try {
+    for (const utteranceId of [101, 102]) {
+      const turn = { source: 'loopback', utteranceId, sampleRate: 16000, durationMs: 200 };
+      volc.handleStream({ ...turn, kind: 'start', pcm: Buffer.alloc(6400) });
+      volc.handleStream({ ...turn, kind: 'commit' });
+    }
+    await waitFor(() => volcFinals.length === 2 || volcErrors.length, 'two binary finals');
+    assert.deepEqual(volcErrors, []);
+    assert.deepEqual(volcFinals, ['第一轮', '']);
+    assert.deepEqual(mock.connections.filter((c) => c.url === '/api/v3/sauc/bigmodel').map((c) => c.commits), [0, 1, 1]);
+  } finally {
+    volc.close();
+  }
   console.log(
     'AUDIO_REALTIME_TEST',
     JSON.stringify({

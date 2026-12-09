@@ -30,7 +30,9 @@ import {
   applyModelPreset,
   deleteModelPreset,
   listModelPresets,
+  revokeModelPresetEnv,
   saveModelPreset,
+  setModelPresetEnvConsent,
 } from './model-presets.mjs';
 import { closeLogger, createLogger } from './logger.mjs';
 import { createAudioWindow, createMainWindow, createWorkspaceWindow, applyWindowFlags, startAudioCapture, stopAudioCapture } from './windows.mjs';
@@ -48,10 +50,15 @@ import { closeRegionSelector, pickRegion } from './region.mjs';
 import { transcribePcm } from './asr.mjs';
 import { createRealtimeAsrManager } from './realtime-asr.mjs';
 import { streamChat } from './llm.mjs';
-import { practiceReference, reviewPracticeAnswer, transcribePracticeAnswer } from './practice.mjs';
-import { PRACTICE_MAX_ANSWER, selectPracticeQuestions } from '../shared/practice.mjs';
+import { generateMaterialQuestions, practiceReference, reviewPracticeAnswer, transcribePracticeAnswer } from './practice.mjs';
+import {
+  PRACTICE_MAX_ANSWER,
+  PRACTICE_MAX_DOCUMENTS,
+  PRACTICE_MAX_MATERIAL_CHARS,
+  selectPracticeQuestions,
+} from '../shared/practice.mjs';
 import { prepareScreenshotInput, resolveVisionLlm } from './vision.mjs';
-import { checkAsrHealth, checkServices, verifyServices } from './services.mjs';
+import { checkAsrHealth, checkServices, listServiceModels, verifyServices } from './services.mjs';
 import { ensureLocalAsr, hasPendingAsrLifecycle, isLocalAsrConfigured, shutdownLocalAsr, stopLocalAsrIfOwned } from './local-asr.mjs';
 import {
   appendHistory,
@@ -81,6 +88,7 @@ import {
   deleteRagDoc,
   exportQaItemsJson,
   getKnowledgeSnapshot,
+  listPracticeMaterials,
   getRagDoc,
   importQaFromBuffer,
   importQaFromText,
@@ -110,7 +118,11 @@ import {
   prepareTestUserData,
   runTestMode,
 } from './test-modes.mjs';
-import { isRealtimeAsrConfig, validateRealtimeAsrSetup } from '../shared/asr-protocol.mjs';
+import {
+  isRealtimeAsrConfig,
+  resolveAsrProtocol,
+  validateRealtimeAsrSetup,
+} from '../shared/asr-protocol.mjs';
 import { createQuestionDeduplicator } from '../shared/question-dedup.mjs';
 import { createSegmentMerger } from '../shared/segment-merger.mjs';
 import { createHoldKeyWatcher, holdKeySupported } from './hold-key.mjs';
@@ -161,10 +173,25 @@ const repositoryUrl = typeof packageInfo.repository === 'string'
   : packageInfo.repository?.url || '';
 const githubRepo = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i
   .exec(repositoryUrl.trim())?.[1];
-const updateRepo = modes.isWorkspaceUiTest ? 'example/interview-desk' : githubRepo;
-const projectUrl = updateRepo ? `https://github.com/${updateRepo}` : '';
-const UPDATE_API_URL = updateRepo ? `https://api.github.com/repos/${updateRepo}/releases/latest` : '';
-const UPDATE_RELEASES_URL = projectUrl ? `${projectUrl}/releases` : '';
+// 项目地址来自 package.json 的 repository；自动化测试可用环境变量临时置空，模拟「未配置项目地址」
+function currentUpdateRepo() {
+  if (modes.isAutomatedTest && process.env.INTERVIEW_ASSISTANT_TEST_UPDATE_REPO !== undefined) {
+    return process.env.INTERVIEW_ASSISTANT_TEST_UPDATE_REPO || '';
+  }
+  return modes.isWorkspaceUiTest ? 'example/interview-desk' : githubRepo;
+}
+function currentProjectUrl() {
+  const repo = currentUpdateRepo();
+  return repo ? `https://github.com/${repo}` : '';
+}
+function currentUpdateApiUrl() {
+  const repo = currentUpdateRepo();
+  return repo ? `https://api.github.com/repos/${repo}/releases/latest` : '';
+}
+function currentUpdateReleasesUrl() {
+  const url = currentProjectUrl();
+  return url ? `${url}/releases` : '';
+}
 const UPDATE_TIMEOUT_MS = 8000;
 let updateCheckCalls = 0;
 
@@ -520,6 +547,7 @@ function persistConfig(patch) {
 
 function state() {
   const config = getConfig();
+  const visibleConfig = publicConfig(config);
   return {
     window: {
       opacity: config.window.opacity,
@@ -542,9 +570,7 @@ function state() {
       fallbackFrom: currentAudioSession?.fallbackFrom || '',
       fallbackMessage: currentAudioSession?.fallbackMessage || '',
       interviewerSource: normalizeAudioSource(config.audio?.interviewerSource, 'loopback'),
-      asrProtocol:
-        currentAudioSession?.asrProtocol ||
-        (isRealtimeAsrConfig(config.asr) ? 'dashscope-realtime' : 'whisper-http'),
+      asrProtocol: currentAudioSession?.asrProtocol || resolveAsrProtocol(config.asr),
       queueDepth: currentAudioSession?.queue?.depth?.() || 0,
       captureMode: config.audio?.captureMode === 'single-manual' ? 'single-manual' : 'channel',
       triggerMode: config.audio?.triggerMode === 'hold' ? 'hold' : 'toggle',
@@ -565,11 +591,9 @@ function state() {
       warning: getSecretStorageWarning(),
     },
     appVersion: app.getVersion(),
-    projectUrl,
-    modelPresets: {
-      activeId: String(config.modelPresets?.activeId || 'custom'),
-      },
-    config: publicConfig(config),
+    projectUrl: currentProjectUrl(),
+    modelPresets: visibleConfig.modelPresets,
+    config: visibleConfig,
   };
 }
 
@@ -1300,7 +1324,7 @@ function setAudioActive(active) {
     degraded: false,
     fallbackFrom: '',
     fallbackMessage: '',
-    asrProtocol: realtimeAsr ? 'dashscope-realtime' : 'whisper-http',
+    asrProtocol: resolveAsrProtocol(config.asr),
     queue: null,
     realtime: null,
     merger: null,
@@ -2889,24 +2913,34 @@ function trustedOn(channel, getWindow, expectedUrl, handler) {
 
 function registerPracticeIpc() {
   let job = null;
+  const generatedByWorkspace = new WeakMap();
+  function findQuestion(sender, id) {
+    if (typeof id !== 'string' || id.length > 120) return null;
+    const generated = generatedByWorkspace.get(sender)?.get(id);
+    if (generated) return generated;
+    const entry = getHistory(id);
+    return entry?.question ? { text: entry.question } : null;
+  }
   const handle = (name, handler) => trustedHandle(`practice:${name}`, () => mainWindow, mainWindowUrl, (event, ...args) => {
     if (!isWorkspaceIpcEvent(event)) throw new Error('模拟面试仅在工作台中可用');
     return handler(event, ...args);
   });
   async function run(event, task, errorMessage) {
-    if (job) return { ok: false, error: '上一项操作仍在进行，请稍后重试' };
+    if (job && !job.signal.aborted) return { ok: false, error: '上一项操作仍在进行，请稍后重试' };
     const controller = new AbortController();
     job = controller;
     const cancel = () => controller.abort();
     event.sender.once('destroyed', cancel);
     try {
-      return { ok: true, ...await task(controller.signal) };
+      const result = await task(controller.signal);
+      controller.signal.throwIfAborted();
+      return { ok: !result.error, ...result };
     } catch (error) {
       if (!controller.signal.aborted) log.warn('practice request failed', { name: error.name });
       return { ok: false, error: controller.signal.aborted ? '操作已取消' : errorMessage };
     } finally {
       event.sender.removeListener('destroyed', cancel);
-      job = null;
+      if (job === controller) job = null;
     }
   }
   handle('questions', (_event, sessionId) => {
@@ -2914,25 +2948,51 @@ function registerPracticeIpc() {
     const { entries } = listHistory({ sessionId, limit: 500, status: 'ok', full: true });
     return selectPracticeQuestions(entries.reverse());
   });
-  handle('reference', async (_event, id) => {
-    const entry = typeof id === 'string' && id.length <= 120 ? getHistory(id) : null;
-    return entry?.question ? practiceReference(entry.question, getConfig()) : '';
+  handle('materials', () => listPracticeMaterials());
+  handle('generate', (event, options) => {
+    const { documentIds = [], pastedText = '' } = options || {};
+    if (!Array.isArray(documentIds) || documentIds.length > PRACTICE_MAX_DOCUMENTS ||
+        documentIds.some((id) => typeof id !== 'string' || !id || id.length > 64) ||
+        typeof pastedText !== 'string' || pastedText.length > PRACTICE_MAX_MATERIAL_CHARS ||
+        (!documentIds.length && !pastedText.trim())) {
+      return { ok: false, error: '请在限制内选择或粘贴出题资料。' };
+    }
+    return run(event, async (signal) => {
+      const result = await generateMaterialQuestions({
+        documentIds: [...new Set(documentIds)], pastedText: pastedText.trim(), signal,
+      });
+      if (result.error) return result;
+      signal.throwIfAborted();
+      const questions = result.questions.map((question) => ({ id: randomUUID(), ...question }));
+      generatedByWorkspace.set(event.sender, new Map(questions.map((question) => [question.id, question])));
+      return { questions };
+    }, '生成题目失败。请检查「模型配置」里的大模型连接后重试。');
+  });
+  handle('reference', (event, id) => {
+    const question = findQuestion(event.sender, id);
+    return question ? practiceReference(question.text, getConfig()) : '';
   });
   handle('transcribe', (event, audio) => run(event, async (signal) => ({
     text: await transcribePracticeAnswer(audio, getConfig().asr, signal),
   }), '转写失败。可在「模型配置」检查语音识别服务，或直接输入回答。'));
   handle('feedback', (event, options) => {
     const { id, answer } = options || {};
-    const entry = typeof id === 'string' && id.length <= 120 ? getHistory(id) : null;
-    if (!entry?.question || typeof answer !== 'string' || !answer.trim() || answer.length > PRACTICE_MAX_ANSWER) {
-      return { ok: false, error: '请先作答并检查该历史题目仍然存在' };
+    if (typeof answer !== 'string' || !answer.trim() || answer.length > PRACTICE_MAX_ANSWER) {
+      return { ok: false, error: '请先作答' };
     }
+    const question = findQuestion(event.sender, id);
+    if (!question) return { ok: false, error: '找不到要复盘的题目' };
     return run(event, async (signal) => ({
-      feedback: await reviewPracticeAnswer({ question: entry.question, answer: answer.trim(), signal,
-        reference: await practiceReference(entry.question, getConfig()) }),
+      feedback: await reviewPracticeAnswer({
+        question: question.text, answer: answer.trim(), signal, source: question.source,
+        reference: await practiceReference(question.text, getConfig()),
+      }),
     }), '暂时无法生成反馈，请检查大模型配置后重试。');
   });
-  handle('cancel', () => job?.abort());
+  handle('cancel', (event) => {
+    generatedByWorkspace.delete(event.sender);
+    job?.abort();
+  });
 }
 
 function registerIpc() {
@@ -3113,6 +3173,9 @@ function registerIpc() {
   trustedHandle('service:verify', () => mainWindow, mainWindowUrl, async () =>
     publishServiceStatus(await verifyServices()),
   );
+  trustedHandle('service:list-models', () => mainWindow, mainWindowUrl, (_event, options) =>
+    listServiceModels(options || {}),
+  );
   trustedHandle('service-profile:save', () => mainWindow, mainWindowUrl, (_event, options) => {
     const saved = saveServiceProfile(options || {});
     pushState();
@@ -3151,6 +3214,18 @@ function registerIpc() {
     const removed = deleteModelPreset(id);
     pushState();
     return { ...removed, presets: listModelPresets() };
+  });
+  trustedHandle('model-preset:env-consent', () => mainWindow, mainWindowUrl, (_event, options) => {
+    const result = setModelPresetEnvConsent(options || {});
+    pushState();
+    void refreshServiceStatus();
+    return { ...result, config: publicConfig(getConfig()) };
+  });
+  trustedHandle('model-preset:env-revoke', () => mainWindow, mainWindowUrl, (_event, id) => {
+    const result = revokeModelPresetEnv({ presetId: id });
+    pushState();
+    void refreshServiceStatus();
+    return { ...result, config: publicConfig(getConfig()) };
   });
   trustedHandle('service:ensure-asr', () => mainWindow, mainWindowUrl, async () => {
     const result = await ensureLocalAsr({ force: true });
@@ -3197,31 +3272,33 @@ function registerIpc() {
   // 检查更新：只在用户点「检查更新」时调用（没有后台轮询，也不随启动自动请求）
   trustedHandle('app:check-update', () => mainWindow, mainWindowUrl, async () => {
     const current = app.getVersion();
+    const updateApiUrl = currentUpdateApiUrl();
+    const updateReleasesUrl = currentUpdateReleasesUrl();
     // 工作台自检不联网：按调用顺序返回「已是最新 / 有新版 / 本机回环」三种固定结果
     if (modes.isWorkspaceUiTest) {
       updateCheckCalls += 1;
       const canned = [
-        { ok: true, current, latest: current, newer: false, notes: '', url: UPDATE_RELEASES_URL },
+        { ok: true, current, latest: current, newer: false, notes: '', url: updateReleasesUrl },
         {
           ok: true,
           current,
           latest: '99.0.0',
           newer: true,
           notes: '修复若干问题',
-          url: `${UPDATE_RELEASES_URL}/tag/v99.0.0`,
+          url: `${updateReleasesUrl}/tag/v99.0.0`,
         },
-        { ok: false, reason: 'local-only', current, releasesUrl: UPDATE_RELEASES_URL },
+        { ok: false, reason: 'local-only', current, releasesUrl: updateReleasesUrl },
       ];
       return canned[Math.min(updateCheckCalls - 1, canned.length - 1)];
     }
-    if (!UPDATE_API_URL) return { ok: false, reason: 'unconfigured', current };
+    if (!updateApiUrl) return { ok: false, reason: 'unconfigured', current };
     if (getConfig().network?.localOnly === true) {
-      return { ok: false, reason: 'local-only', current, releasesUrl: UPDATE_RELEASES_URL };
+      return { ok: false, reason: 'local-only', current, releasesUrl: updateReleasesUrl };
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPDATE_TIMEOUT_MS);
     try {
-      const response = await fetch(UPDATE_API_URL, {
+      const response = await fetch(updateApiUrl, {
         headers: { accept: 'application/vnd.github+json', 'user-agent': 'interview-assistant' },
         signal: controller.signal,
       });
@@ -3231,7 +3308,7 @@ function registerIpc() {
           reason: response.status === 403 ? 'rate-limited' : 'http-error',
           status: response.status,
           current,
-          releasesUrl: UPDATE_RELEASES_URL,
+          releasesUrl: updateReleasesUrl,
         };
       }
       const data = await response.json();
@@ -3243,7 +3320,7 @@ function registerIpc() {
         newer: isNewerVersion(latest, current),
         name: String(data?.name || ''),
         notes: String(data?.body || '').slice(0, 1200),
-        url: String(data?.html_url || UPDATE_RELEASES_URL),
+        url: String(data?.html_url || updateReleasesUrl),
         publishedAt: String(data?.published_at || ''),
       };
     } catch (error) {
@@ -3251,7 +3328,7 @@ function registerIpc() {
         ok: false,
         reason: error?.name === 'AbortError' ? 'timeout' : 'network',
         current,
-        releasesUrl: UPDATE_RELEASES_URL,
+        releasesUrl: updateReleasesUrl,
       };
     } finally {
       clearTimeout(timer);
@@ -4135,6 +4212,7 @@ async function bootstrap() {
       ensureAudioWindow,
       setAudioActive,
       getState: state,
+      pushState,
       captureScreenshot,
       answerScreenshot,
       ask,

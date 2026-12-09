@@ -3,7 +3,13 @@ import { createLogger } from './logger.mjs';
 import { getConfig } from './config.mjs';
 import { transcribePcm } from './asr.mjs';
 import { createRealtimeAsrManager } from './realtime-asr.mjs';
-import { resolveAsrProtocol, validateRealtimeAsrSetup } from '../shared/asr-protocol.mjs';
+import {
+  asrProtocolShortLabel,
+  isRealtimeAsrConfig,
+  isRealtimeProtocol,
+  resolveAsrProtocol,
+  validateRealtimeAsrSetup,
+} from '../shared/asr-protocol.mjs';
 import {
   planTranscribeChunks,
   transcriptRecord,
@@ -14,7 +20,7 @@ const log = createLogger('recording-transcribe');
 
 function engineLabel(asr) {
   const protocol = resolveAsrProtocol(asr);
-  const kind = protocol === 'dashscope-realtime' ? '百炼实时' : 'Whisper HTTP';
+  const kind = isRealtimeProtocol(protocol) ? asrProtocolShortLabel(protocol) : 'Whisper HTTP';
   return `${kind} · ${asr.model || '未填模型'}`;
 }
 
@@ -41,7 +47,7 @@ export function resolveTranscribeEngine({ profileId = '', config = getConfig() }
   const asr = { ...config.asr, ...profile.asr };
   const protocol = resolveAsrProtocol(asr);
   const name = profile.name || id;
-  const kind = protocol === 'dashscope-realtime' ? '百炼实时' : 'Whisper HTTP';
+  const kind = isRealtimeProtocol(protocol) ? asrProtocolShortLabel(protocol) : 'Whisper HTTP';
   const model = asr.model || '未填模型';
   return {
     kind: 'profile',
@@ -158,7 +164,7 @@ function transcribeWithRealtime({ pcm, sampleRate, asr, source, signal }) {
 }
 
 export async function transcribeAudioPcm({ pcm, sampleRate, asr, source, signal }) {
-  if (resolveAsrProtocol(asr) === 'dashscope-realtime') {
+  if (isRealtimeAsrConfig(asr)) {
     const setup = validateRealtimeAsrSetup(asr);
     if (!setup.ok) throw new Error(`${setup.error}${setup.hint ? `（${setup.hint}）` : ''}`);
     return transcribeWithRealtime({ pcm, sampleRate, asr, source, signal });

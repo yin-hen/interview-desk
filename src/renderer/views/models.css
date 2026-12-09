@@ -71,3 +71,117 @@
 }
 
 .mp-presets .field-help.note-box { padding-right: 30px; }
+
+/* 阿里云预设的环境变量授权提示 */
+.mp-env {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e6dfd8);
+  border-radius: 8px;
+  background: #fff8ec;
+}
+[data-theme='dark'] .mp-env {
+  background: #2a2620;
+}
+.mp-env[hidden] {
+  display: none;
+}
+.mp-env-text {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.mp-env-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 预设区控件统一高度：下拉框 / 输入框 / 按钮同高，避免高低不齐 */
+.mp-preset-pick { margin-bottom: 0; }
+.mp-presets .home-select,
+.mp-presets .profile-bar input {
+  height: 28px;
+  margin-top: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.mp-preset-bar > .pill,
+.mp-preset-bar > .link,
+.mp-presets .profile-bar > .pill {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 连接表单：标签左 / 控件右的两列网格，控件不再拉满整行 */
+fieldset[data-models-section] .mp-field {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 560px) auto;
+  column-gap: 12px;
+  align-items: center;
+  margin: 0 0 8px;
+}
+fieldset[data-models-section] .mp-field > .mp-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--body);
+}
+fieldset[data-models-section] .mp-field > input,
+fieldset[data-models-section] .mp-field > select {
+  margin-top: 0;
+  min-width: 0;
+  height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+fieldset[data-models-section] .mp-field > .pill,
+fieldset[data-models-section] .mp-actions .pill {
+  height: 28px;
+  padding: 0 10px;
+}
+fieldset[data-models-section] .mp-field > .link,
+fieldset[data-models-section] .mp-field > .pill {
+  justify-self: start;
+}
+fieldset[data-models-section] .mp-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 20px;
+  margin: 0 0 8px;
+}
+fieldset[data-models-section] .mp-pair > .mp-field {
+  margin-bottom: 0;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+}
+fieldset[data-models-section] .mp-field.mp-short,
+fieldset[data-models-section] .mp-pair > .mp-field.mp-short {
+  grid-template-columns: 104px minmax(0, 220px) auto;
+}
+fieldset[data-models-section] .mp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding-left: 116px;
+}
+fieldset[data-models-section] .mp-note {
+  padding-left: 126px;
+  max-width: 1000px;
+}
+fieldset[data-models-section] .mp-note:empty {
+  display: none;
+}
+fieldset[data-models-section] label.row {
+  max-width: 676px;
+}
+fieldset[data-models-section] > .asr-protocol-banner {
+  padding-left: 126px;
+  max-width: 1000px;
+}
+fieldset[data-models-section] .mp-note.bad {
+  color: var(--bad, #c64545);
+}

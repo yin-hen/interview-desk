@@ -6,14 +6,21 @@
 // API Key 有两种来源：
 //   1. 直接保存的 Key（存在用户预设文件里，用 safeStorage 加密）；
 //   2. 环境变量引用（apiKeyEnv，例如 DASHSCOPE_API_KEY）——只有用户在 API Key 输入框里
-//      填了变量名、或应用了引用该变量的预设时才会引用；运行时读入内存，永远不写进任何
-//      配置文件。应用不再主动扫描本机环境变量，也不会弹授权提示。
+//      填了变量名、或授权使用引用该变量的预设时才会引用；运行时读入内存，永远不写进任何
+//      配置文件。应用不会枚举本机环境变量：只在切换到引用 ALIYUN_ENV_KEYS 的预设时，
+//      按这份固定名单判断「存在且非空」，再由用户决定是否授权使用。
 
 export const PRESET_CUSTOM_ID = 'custom';
 export const PRESET_CUSTOM_NAME = '自定义';
 
+/**
+ * 切换到引用这些变量的预设时，允许探测并询问授权的环境变量名（按优先级）。
+ * 只判断「存在且非空」，绝不读取或回传变量值。
+ */
+export const ALIYUN_ENV_KEYS = ['DASHSCOPE_API_KEY', 'ALI_API_KEY', 'ALIBABA_CLOUD_API_KEY'];
+
 /** API Key 输入框里可识别的已知变量名（只用于输入识别，不会主动探测或弹窗） */
-export const KNOWN_ENV_KEYS = ['DASHSCOPE_API_KEY'];
+export const KNOWN_ENV_KEYS = ALIYUN_ENV_KEYS;
 
 /** 环境变量名：字母或下划线开头，最多 64 位 */
 export const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -21,41 +28,10 @@ export const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 /** 预设 id：字母数字、连字符、下划线 */
 export const PRESET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 
-export const ALIYUN_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+// 旧配置可能仍指向此预设，保留 ID 用于识别旧的只读状态。
+export const RETIRED_ALIYUN_PRESET_ID = 'aliyun';
 
-export const BUILTIN_PRESETS = [
-  {
-    id: 'aliyun',
-    name: '阿里云百炼',
-    builtin: true,
-    desc: 'LLM 与视觉 deepseek-v4.1-flash-1017 · ASR qwen3-asr-flash-realtime · 向量默认关闭（RAG 只用 BM25）',
-    values: {
-      llm: {
-        baseUrl: ALIYUN_BASE_URL,
-        model: 'deepseek-v4.1-flash-1017',
-        apiKeyEnv: 'DASHSCOPE_API_KEY',
-      },
-      asr: {
-        protocol: 'dashscope-realtime',
-        url: ALIYUN_BASE_URL,
-        model: 'qwen3-asr-flash-realtime',
-        language: 'zh',
-        apiKeyEnv: 'DASHSCOPE_API_KEY',
-      },
-      knowledge: {
-        embeddingEnabled: false,
-        ragMode: 'lexical',
-      },
-      vision: {
-        mode: 'vision',
-        baseUrl: ALIYUN_BASE_URL,
-        model: 'deepseek-v4.1-flash-1017',
-        reuseLlmKey: true,
-        apiKeyEnv: 'DASHSCOPE_API_KEY',
-      },
-    },
-  },
-];
+export const BUILTIN_PRESETS = [];
 
 /** 各段允许出现在预设里的字段（其余一律丢弃） */
 export const PRESET_FIELDS = {
@@ -178,4 +154,51 @@ export function listBuiltinPresets() {
 
 export function findBuiltinPreset(id) {
   return BUILTIN_PRESETS.find((preset) => preset.id === String(id || '')) || null;
+}
+
+/** 本机存在且非空的候选变量名（只回传名字，不回传值） */
+export function detectEnvCandidates({ names = ALIYUN_ENV_KEYS, env = process.env } = {}) {
+  const list = Array.isArray(names) ? names : ALIYUN_ENV_KEYS;
+  const source = env && typeof env === 'object' ? env : {};
+  return list.filter((name) => isEnvName(name) && String(source[name] || '').trim());
+}
+
+/** 预设值里引用到、且必须先授权才能使用的环境变量名 */
+export function gatedEnvNames(values, names = ALIYUN_ENV_KEYS) {
+  const preset = sanitizePresetValues(values);
+  const found = [];
+  for (const section of PRESET_SECTIONS) {
+    const fields = preset[section];
+    if (!fields) continue;
+    for (const field of PRESET_FIELDS[section]) {
+      if (field !== 'apiKeyEnv' && field !== 'embeddingApiKeyEnv') continue;
+      const name = String(fields[field] || '').trim();
+      if (name && names.includes(name) && !found.includes(name)) found.push(name);
+    }
+  }
+  return found;
+}
+
+/**
+ * 处理预设里的环境变量引用：
+ *   override  用户明确选定的变量名（例如授权了 ALI_API_KEY）→ 所有受闸门控制的引用都改成它；
+ *   granted   已授权的变量名集合；未授权的引用显式置空
+ *             （不能只删字段：patch 省略 apiKeyEnv 会保留旧引用，Key 会被悄悄用上）。
+ */
+export function applyEnvGate(values, { granted = [], override = '', names = ALIYUN_ENV_KEYS } = {}) {
+  const preset = sanitizePresetValues(values);
+  const allow = new Set(Array.isArray(granted) ? granted : []);
+  const chosen = isEnvName(override) && names.includes(override) ? override : '';
+  for (const section of PRESET_SECTIONS) {
+    const fields = preset[section];
+    if (!fields) continue;
+    for (const field of PRESET_FIELDS[section]) {
+      if (field !== 'apiKeyEnv' && field !== 'embeddingApiKeyEnv') continue;
+      const name = String(fields[field] || '').trim();
+      if (!name || !names.includes(name)) continue;
+      if (chosen) fields[field] = chosen;
+      else if (!allow.has(name)) fields[field] = '';
+    }
+  }
+  return preset;
 }

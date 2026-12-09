@@ -21,6 +21,7 @@ import {
   normalizeRagDocument,
   normalizeRagImportContent,
   queryRagIndex,
+  RAG_CATEGORY_LABELS,
 } from '../shared/local-rag.mjs';
 
 const log = createLogger('knowledge');
@@ -206,6 +207,17 @@ export function resetKnowledgeCache() {
   cachedIndex = null;
   cachedVectorStore = null;
   syncInFlight = null;
+}
+
+export function listPracticeMaterials() {
+  return readStore().ragDocs.map(({ id, title, category, content }) => ({
+    id, title, categoryLabel: RAG_CATEGORY_LABELS[category], charCount: content.length,
+  }));
+}
+
+export function getPracticeMaterials(ids) {
+  const { ragDocs } = readStore();
+  return ids.map((id) => ragDocs.find((doc) => doc.id === id));
 }
 
 export function getKnowledgeSnapshot({ query = '', positionId = '' } = {}) {

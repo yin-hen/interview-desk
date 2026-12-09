@@ -290,12 +290,10 @@
 
           <fieldset data-settings-tab="models-conn" data-models-section="llm">
             <legend>LLM 连接</legend>
-            <label>Base URL<input id="llmBaseUrl" placeholder="https://api.openai.com/v1" /></label>
-            <label>API Key<input id="llmApiKey" type="password" placeholder="留空保持已保存的 Key；也可填环境变量名，如 DASHSCOPE_API_KEY" autocomplete="off" /></label>
-            <div class="inline-row">
-              <button class="link" id="btnClearLlmKey" type="button">清除已保存 Key</button>
-              </div>
-            <label>模型<input id="llmModel" /></label>
+            <label class="mp-field"><span class="mp-label">Base URL</span><input id="llmBaseUrl" placeholder="http://127.0.0.1:8080/v1" /></label>
+            <label class="mp-field"><span class="mp-label">API Key</span><input id="llmApiKey" type="password" placeholder="留空保持已保存的 Key；也可填环境变量名，如 DASHSCOPE_API_KEY" autocomplete="off" /><button class="link" id="btnClearLlmKey" type="button">清除已保存 Key</button></label>
+            <label class="mp-field"><span class="mp-label">模型</span><input id="llmModel" /><button class="pill small-pill" id="btnFetchLlmModels" type="button">获取可用模型</button></label>
+            <p class="hint mp-note" id="llmModelsHint" role="status" aria-live="polite"></p>
           </fieldset>
 
           <fieldset data-settings-tab="models">
@@ -386,20 +384,19 @@
 
           <fieldset data-settings-tab="models-conn" data-models-section="vector">
             <legend>向量连接（Embedding）</legend>
-            <p class="field-help">关闭语义向量后，RAG 只用本地 BM25 词法检索，不调用任何向量模型。</p>
+            <p class="field-help mp-note">关闭语义向量后，RAG 只用本地 BM25 词法检索，不调用任何向量模型。</p>
             <label class="row"><span>启用语义向量 Embedding（兼容 Ollama / OpenAI / 百炼）</span><input id="knowledgeEmbeddingEnabled" type="checkbox" /></label>
-            <label>向量服务 Base URL<input id="knowledgeEmbeddingBaseUrl" placeholder="http://127.0.0.1:11434/v1" /></label>
-            <label>向量模型<input id="knowledgeEmbeddingModel" placeholder="bge-m3" /></label>
-            <label>向量服务 API Key（本机 Ollama 留空）<input id="knowledgeEmbeddingApiKey" type="password" placeholder="留空保持已保存的 Key；本机 Ollama 无需填写；也可填环境变量名" autocomplete="off" /></label>
-            <div class="inline-row wrap-row">
-              <button class="link" id="btnClearEmbeddingKey" type="button">清除已保存 Key</button>
-              </div>
+            <label class="mp-field"><span class="mp-label">Base URL</span><input id="knowledgeEmbeddingBaseUrl" placeholder="http://127.0.0.1:11434/v1" /></label>
+            <label class="mp-field"><span class="mp-label">向量模型</span><input id="knowledgeEmbeddingModel" placeholder="bge-m3" /></label>
+            <label class="mp-field"><span class="mp-label">API Key</span><input id="knowledgeEmbeddingApiKey" type="password" placeholder="留空保持已保存的 Key；本机 Ollama 无需填写；也可填环境变量名" autocomplete="off" /><button class="link" id="btnClearEmbeddingKey" type="button">清除已保存 Key</button></label>
             <label class="row"><span>与 LLM 同源时沿用 LLM API Key</span><input id="knowledgeEmbeddingReuseLlmKey" type="checkbox" /></label>
-            <div class="inline-row wrap-row">
+            <div class="mp-actions">
               <button class="pill small-pill" id="btnEmbeddingOllamaPreset" type="button">填入 Ollama (bge-m3)</button>
+              <button class="pill small-pill" id="btnFetchEmbeddingModels" type="button">获取可用模型</button>
               <button class="link on" id="btnTestEmbedding" type="button">测试向量模型</button>
             </div>
-            <p class="field-help" id="embeddingTestHint">默认对接本机 Ollama（127.0.0.1:11434，模型 bge-m3）；若向量接口超时或未启动，提问时自动无缝降级为纯本地 BM25，不阻塞出答案。</p>
+            <p class="hint mp-note" id="embeddingModelsHint" role="status" aria-live="polite"></p>
+            <p class="field-help mp-note" id="embeddingTestHint">默认对接本机 Ollama（127.0.0.1:11434，模型 bge-m3）；若向量接口超时或未启动，提问时自动无缝降级为纯本地 BM25，不阻塞出答案。</p>
           </fieldset>
 
           <fieldset data-settings-tab="knowledge" data-bank-section="1">
@@ -551,25 +548,33 @@
 
           <fieldset data-settings-tab="models-conn" data-models-section="asr">
             <legend>语音识别 ASR 连接</legend>
-            <label>转写协议
+            <label class="mp-field"><span class="mp-label">转写协议</span>
               <select id="asrProtocol">
-                <option value="auto">自动识别（推荐）</option>
+                <option value="auto">自动识别（按地址判断）</option>
                 <option value="whisper-http">Whisper HTTP（分段上传）</option>
-                <option value="dashscope-realtime">阿里云百炼实时（Qwen3-ASR Realtime）</option>
+                <option value="dashscope-realtime">阿里云百炼实时（Qwen3-ASR Realtime）（推荐）</option>
+                <option value="openai-realtime">OpenAI Realtime 转写</option>
+                <option value="volcengine-realtime">火山豆包实时（双向流式）（实验性）</option>
+                <option value="xfyun-realtime">讯飞实时（RTASR）（实验性）</option>
               </select>
             </label>
-            <div class="inline-row wrap-row">
+            <div class="mp-actions">
               <button class="pill small-pill" id="btnAsrDashscopePreset" type="button">填入百炼实时默认</button>
               <button class="pill small-pill" id="btnAsrLocalPreset" type="button">切回本机 Whisper</button>
             </div>
             <p class="asr-protocol-banner" id="asrProtocolHint"></p>
-            <label>接口地址<input id="asrUrl" placeholder="Whisper HTTP 地址，或百炼 Base URL / wss://..." /></label>
-            <label>API Key<input id="asrApiKey" type="password" placeholder="留空保持已保存的 Key；也可填环境变量名，如 DASHSCOPE_API_KEY" autocomplete="off" /></label>
-            <div class="inline-row">
-              <button class="link" id="btnClearAsrKey" type="button">清除已保存 Key</button>
-              </div>
-            <label>模型<input id="asrModel" /></label>
-            <label>语言<input id="asrLanguage" /></label>
+            <label class="mp-field"><span class="mp-label">接口地址</span><input id="asrUrl" placeholder="Whisper HTTP 地址，或百炼 Base URL / wss://..." /></label>
+            <label class="mp-field"><span class="mp-label">API Key</span><input id="asrApiKey" type="password" placeholder="留空保持已保存的 Key；也可填环境变量名，如 DASHSCOPE_API_KEY" autocomplete="off" /><button class="link" id="btnClearAsrKey" type="button">清除已保存 Key</button></label>
+            <div class="mp-pair">
+              <label class="mp-field"><span class="mp-label">模型</span><input id="asrModel" /><button class="pill small-pill" id="btnFetchAsrModels" type="button">获取可用模型</button></label>
+              <label class="mp-field mp-short"><span class="mp-label">语言</span><input id="asrLanguage" /></label>
+            </div>
+            <div class="mp-pair">
+              <label class="mp-field"><span class="mp-label">AppID</span><input id="asrAppId" placeholder="讯飞 appid；火山旧版控制台填 APP ID（新版留空）" /></label>
+              <label class="mp-field"><span class="mp-label">资源 ID</span><input id="asrResourceId" placeholder="火山 X-Api-Resource-Id，留空默认 volc.bigasr.sauc.duration" /></label>
+            </div>
+            <p class="hint mp-note">AppID / 资源 ID 只有讯飞与火山豆包实时需要：讯飞填控制台 appid（签名用 appid + API Key）；火山新版控制台只填 API Key，旧版再补 AppID 与资源 ID。</p>
+            <p class="hint mp-note" id="asrModelsHint" role="status" aria-live="polite"></p>
           </fieldset>
 
           <fieldset data-settings-tab="audio">
@@ -656,19 +661,17 @@
 
           <fieldset data-settings-tab="models-conn" data-models-section="vision">
             <legend>视觉模型连接</legend>
-            <label>识别方式
+            <label class="mp-field"><span class="mp-label">识别方式</span>
               <select id="visionMode">
                 <option value="ocr">本地 OCR + 文本模型</option>
                 <option value="vision">视觉模型直读截图</option>
               </select>
             </label>
-            <label>视觉模型 Base URL<input id="visionBaseUrl" placeholder="留空沿用 LLM Base URL" /></label>
-            <label>视觉模型 API Key<input id="visionApiKey" type="password" placeholder="留空保持已保存的 Key；也可填环境变量名" autocomplete="off" /></label>
-            <div class="inline-row">
-              <button class="link" id="btnClearVisionKey" type="button">清除已保存 Key</button>
-              </div>
+            <label class="mp-field"><span class="mp-label">Base URL</span><input id="visionBaseUrl" placeholder="留空沿用 LLM Base URL" /></label>
+            <label class="mp-field"><span class="mp-label">API Key</span><input id="visionApiKey" type="password" placeholder="留空保持已保存的 Key；也可填环境变量名" autocomplete="off" /><button class="link" id="btnClearVisionKey" type="button">清除已保存 Key</button></label>
             <label class="row"><span>视觉服务沿用 LLM API Key（仅同源）</span><input id="visionReuseLlmKey" type="checkbox" /></label>
-            <label>视觉模型<input id="visionModel" placeholder="例如 qwen2.5-vl / gpt-4o；OCR 模式可留空" /></label>
+            <label class="mp-field"><span class="mp-label">视觉模型</span><input id="visionModel" placeholder="例如 qwen2.5-vl / gpt-4o；OCR 模式可留空" /><button class="pill small-pill" id="btnFetchVisionModels" type="button">获取可用模型</button></label>
+            <p class="hint mp-note" id="visionModelsHint" role="status" aria-live="polite"></p>
           </fieldset>
 
           <fieldset data-settings-tab="capture">

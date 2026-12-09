@@ -7,6 +7,8 @@ import path from 'node:path';
 import { ipcMain } from 'electron';
 import { appendHistory, deleteHistorySession } from '../src/main/history.mjs';
 import { getConfig } from '../src/main/config.mjs';
+import { deleteRagDoc, upsertRagDoc } from '../src/main/knowledge.mjs';
+import { deleteModelPreset, modelPresetsPath } from '../src/main/model-presets.mjs';
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -138,7 +140,7 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
           const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
           return {
             scroll: host.scrollTop,
-            intro: document.getElementById('homeCheckBody').getClientRects().length > 0,
+            intro: document.getElementById('homeCheckIntro').getClientRects().length > 0,
             visible: rect.width > 0 && rect.bottom <= host.getBoundingClientRect().bottom && button.contains(hit),
             summary: document.getElementById('homeLaunchSummary').textContent,
           };
@@ -1633,22 +1635,46 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
       let audioRequests = 0;
       let feedbackRequests = 0;
       let feedbackInput;
+      const generationInputs = [];
+      const resume = '负责订单服务，将接口 P95 延迟从 420ms 降到 160ms。';
+      const testDocs = [
+        { id: 'practice-test-resume', title: '练习测试简历', category: 'resume', content: resume },
+        { id: 'practice-test-unselected', title: '不发送的资料', category: 'other', content: '这份资料未勾选。' },
+      ];
       const server = http.createServer(async (req, res) => {
         if (req.url === '/transcribe') {
           audioRequests += 1;
           req.resume();
-          res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ text: '我优化了接口性能' }));
+          if (audioRequests === 2) {
+            res.writeHead(500).end();
+          } else {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ text: audioRequests === 1 ? '我优化了接口性能' : '这是一段新回答' }));
+          }
         } else if (req.url === '/v1/chat/completions') {
-          feedbackRequests += 1;
           const chunks = [];
           for await (const chunk of req) chunks.push(chunk);
           const { messages } = JSON.parse(Buffer.concat(chunks).toString());
-          feedbackInput = JSON.parse(messages[1].content);
-          const delta = JSON.stringify([
+          const input = JSON.parse(messages[1].content);
+          const feedback = [
             { quote: '优化了接口性能', suggestion: '补充优化前后的延迟数据。' },
             { quote: '并未出现在回答里', suggestion: '这一条应被过滤。' },
-          ]);
+          ];
+          let rows;
+          if (input.materials) {
+            generationInputs.push(input);
+            const invalid = { question: '这个问题没有出处', material: 1, quote: '编造的引文' };
+            rows = [invalid];
+            if (generationInputs.length > 1) {
+              rows.push(...['如何定位订单服务瓶颈？', '你负责哪些改动？', '为何选择该优化方案？', '怎么测量 P95？', '如何避免回归？']
+                .map((question) => ({ question, material: 1, quote: resume })));
+            }
+          } else {
+            feedbackRequests += 1;
+            feedbackInput = input;
+            rows = feedback;
+          }
+          const delta = JSON.stringify(rows);
           res.writeHead(200, { 'content-type': 'text/event-stream' });
           res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\ndata: [DONE]\n\n`);
         } else res.writeHead(404).end();
@@ -1688,6 +1714,27 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
         await click('record');
         await waitFor(() => execute("document.querySelector('.practice-answer textarea').value === '我优化了接口性能'"));
         assert.equal(audioRequests, 1);
+        const editAnswer = (text) => execute(`(() => {
+          const field = document.querySelector('.practice-answer textarea');
+          field.value = ${JSON.stringify(text)};
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        const recordAgain = async () => {
+          await click('record');
+          await waitFor(() => execute("document.querySelector('.practice-status').textContent === '正在录音'"));
+          await delay(900);
+          await click('record');
+        };
+        await editAnswer('我优化了接口性能（已编辑）');
+        await recordAgain();
+        await waitFor(() => execute("document.querySelector('.practice-status').textContent.startsWith('转写失败')"));
+        assert.equal(await execute("document.querySelector('.practice-answer textarea').value"), '我优化了接口性能（已编辑）');
+        await recordAgain();
+        await waitFor(() => execute("document.querySelector('.practice-status').textContent !== '正在转写…'"));
+        assert.equal(await execute("document.querySelector('.practice-answer textarea').value"), '我优化了接口性能（已编辑）');
+        assert.equal(await execute("document.querySelector('.practice-draft .practice-text').textContent"), '这是一段新回答');
+        await click('discard-recording');
+        await editAnswer('我优化了接口性能');
         await click('submit');
         assert.equal(await execute("document.querySelector('.practice-body h3').textContent"), '场次记录问题 A2');
         await click('skip');
@@ -1710,11 +1757,62 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
         await click('submit');
         assert.equal(await execute("document.querySelector('.practice-text').textContent"), '我把接口 P95 延迟从 420ms 降到 160ms');
         assert.equal(await execute("document.querySelector('details.practice-card p').textContent"), '我优化了接口性能');
+        await click('retry');
+        await editAnswer('手工草稿');
+        await recordAgain();
+        await waitDom('.practice-draft:not([hidden])');
+        await click('accept-recording');
+        assert.equal(await execute("document.querySelector('.practice-answer textarea').value"), '这是一段新回答');
+        await click('submit');
+        await waitDom('[data-practice="play"]');
         await click('close');
         assert.equal(await execute("Boolean(document.querySelector('.practice-dialog'))"), false);
         assert.equal(await execute('window.api.getState().then(({ session }) => session.id)'), beforeState);
         assert.equal(await execute(`window.api.listHistory({ sessionId: '${sessionA}' }).then(({ entries }) => entries.length)`), 2);
+
+        for (const doc of testDocs) await upsertRagDoc(doc, { syncVectors: false });
+        assert.equal(await mainWindow.webContents.executeJavaScript(
+          'window.api.listPracticeMaterials().then(() => false, () => true)',
+        ), true);
+        await execute("document.getElementById('srPracticeMaterials').click()");
+        await waitDom('input[value="practice-test-resume"]');
+        assert.equal(await execute("document.querySelector('[data-practice=generate]').disabled"), true);
+        await execute(`(() => {
+          document.querySelector('input[value="practice-test-resume"]').click();
+          const field = document.querySelector('.practice-paste textarea');
+          field.value = '岗位希望候选人熟悉服务端性能分析。';
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await capture(path.join(app.getPath('userData'), 'practice-materials-setup.png'));
+        await click('generate');
+        await waitFor(() => execute("document.querySelector('.practice-status').textContent.includes('5 道')"));
+        assert.equal(await execute("document.querySelector('input[value=practice-test-resume]').checked"), true);
+        await click('generate');
+        await waitDom('[data-practice="record"]');
+        assert.equal(await execute("document.querySelector('.practice-body h3').textContent"), '如何定位订单服务瓶颈？');
+        assert.deepEqual(generationInputs.at(-1).materials.map(({ title, content }) => ({ title, content })), [
+          { title: '练习测试简历', content: resume },
+          { title: '粘贴的资料', content: '岗位希望候选人熟悉服务端性能分析。' },
+        ]);
+        await editAnswer('我优化了接口性能');
+        await click('submit');
+        for (let i = 0; i < 4; i += 1) await click('skip');
+        await waitDom('.practice-source');
+        assert.equal(await execute("document.querySelectorAll('.practice-questions button').length"), 5);
+        assert.equal(await execute("document.querySelector('.practice-source blockquote').textContent"), resume);
+        await click('feedback');
+        await waitDom('.practice-feedback blockquote');
+        assert.deepEqual(feedbackInput.source, { title: '练习测试简历', quote: resume });
+        await capture(path.join(app.getPath('userData'), 'practice-materials-review.png'));
+        await click('retry');
+        await editAnswer('我优化了接口性能，并对比了相同负载下的延迟。');
+        await click('submit');
+        assert.equal(await execute("document.querySelector('details.practice-card p').textContent"), '我优化了接口性能');
+        await click('close');
+        assert.equal(await execute('window.api.getState().then(({ session }) => session.id)'), beforeState);
+        assert.equal(await execute(`window.api.listHistory({ sessionId: '${sessionA}' }).then(({ entries }) => entries.length)`), 2);
       } finally {
+        for (const doc of testDocs) deleteRagDoc(doc.id);
         await execute(`document.querySelector('.practice-dialog [data-practice="close"]')?.click()`);
         await execute(`window.api.saveConfig(${JSON.stringify({ asr: config.asr, llm: config.llm, audio: config.audio })})`);
         await new Promise((resolve) => server.close(resolve));
@@ -1757,10 +1855,247 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
       "(() => Array.from(document.querySelectorAll('#settings .settings-tab')).map((tab) => tab.textContent.trim()))()",
     ),
   );
-  // 模型配置页：预设列表（含内置阿里云）+ 四类连接分组；应用内置预设再切回原预设
+  // 模型配置页：四类连接分组；应用测试用的自定义预设再切回原预设
   const modelsPage = await step('模型配置页与预设切换', async () => runModelsStep());
+  const envConsent = await step('自定义预设环境变量授权', async () => runEnvConsentStep());
+  const modelList = await step('Base URL 候选与获取可用模型', async () => runModelListStep());
+  const connLayout = await step('连接表单两列布局与弹层字号', async () => runConnLayoutStep());
+
+  // Base URL 候选（自绘下拉）+「获取可用模型」：跨来源先确认，确认后按用途过滤
+  async function runModelListStep() {
+    await go('models');
+    win.focus();
+    win.webContents.focus();
+    await delay(700);
+    const openPart = await win.webContents.executeJavaScript(`(async () => {
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const urlInput = document.getElementById('llmBaseUrl');
+      const popupId = urlInput.getAttribute('aria-controls') || '';
+      const findPopup = () => (popupId ? document.getElementById(popupId) : document.querySelector('.cb-popup'));
+      urlInput.focus();
+      let popup = null;
+      for (let i = 0; i < 18 && !popup; i += 1) {
+        await wait(50);
+        popup = findPopup();
+      }
+      if (!popup) {
+        urlInput.click();
+        await wait(220);
+        popup = findPopup();
+      }
+      if (!popup) return null;
+      return {
+        values: Array.from(popup.querySelectorAll('.cb-item')).map((el) => el.dataset.value),
+        titles: Array.from(popup.querySelectorAll('.cb-title')).map((el) => el.textContent),
+        hints: Array.from(popup.querySelectorAll('.cb-hint')).map((el) => el.textContent),
+        badges: Array.from(popup.querySelectorAll('.cb-badge')).map((el) => el.textContent),
+        groups: Array.from(popup.querySelectorAll('.cb-group')).map((el) => el.textContent),
+        scrollable: popup.scrollHeight > popup.clientHeight,
+        active: popup.querySelector('.cb-item.active')?.dataset.value || '',
+      };
+    })()`);
+    const shotOpen = path.join(app.getPath('userData'), 'models-candidates-open.png');
+    try {
+      fs.writeFileSync(shotOpen, (await win.webContents.capturePage()).toPNG());
+    } catch (error) {
+      // 截图失败不影响断言
+    }
+    const candidates = await win.webContents.executeJavaScript(`(async () => {
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const read = (id) => {
+        const popup = id ? document.getElementById(id) : document.querySelector('.cb-popup');
+        if (!popup) return null;
+        return {
+          values: Array.from(popup.querySelectorAll('.cb-item')).map((el) => el.dataset.value),
+          titles: Array.from(popup.querySelectorAll('.cb-title')).map((el) => el.textContent),
+          hints: Array.from(popup.querySelectorAll('.cb-hint')).map((el) => el.textContent),
+          badges: Array.from(popup.querySelectorAll('.cb-badge')).map((el) => el.textContent),
+          groups: Array.from(popup.querySelectorAll('.cb-group')).map((el) => el.textContent),
+          scrollable: popup.scrollHeight > popup.clientHeight,
+          active: popup.querySelector('.cb-item.active')?.dataset.value || '',
+        };
+      };
+      const llm = document.getElementById('llmBaseUrl');
+      const llmId = llm.getAttribute('aria-controls') || '';
+      const chat = ${JSON.stringify(openPart)};
+      if (!document.getElementById(llmId)) {
+        llm.focus();
+        for (let i = 0; i < 18 && !document.getElementById(llmId); i += 1) await wait(50);
+      }
+      llm.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      await wait(80);
+      const afterDown = read(llmId)?.active || '';
+      llm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(120);
+      const closedAfterEsc = !document.getElementById(llmId);
+      const activeNavAfterEsc = document.querySelector('.ws-nav-item.active')?.dataset.wsView || '';
+      const asr = document.getElementById('asrUrl');
+      const asrId = asr.getAttribute('aria-controls') || '';
+      asr.focus();
+      asr.click();
+      let asrPopup = null;
+      for (let i = 0; i < 20 && !asrPopup; i += 1) {
+        await wait(50);
+        asrPopup = read(asrId);
+      }
+      const asrExpanded = asr.getAttribute('aria-expanded') || '';
+      const asrActive = document.activeElement ? document.activeElement.id || '' : '';
+      asr.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(120);
+      asr.blur();
+      await wait(200);
+      return {
+        chat,
+        afterDown,
+        closedAfterEsc,
+        activeNavAfterEsc,
+        asr: asrPopup,
+        asrExpanded,
+        asrActive,
+        role: llm.getAttribute('role') || '',
+      };
+    })()`);
+
+    const calls = [];
+    const delayedLists = [];
+    const raceUrl = 'https://models-race.invalid/v1';
+    ipcMain.removeHandler('service:list-models');
+    ipcMain.handle('service:list-models', (_event, options) => {
+      if (options?.baseUrl === raceUrl) {
+        return new Promise((resolve) => delayedLists.push((model) => resolve({
+          ok: true, models: [model, 'shared-model'], total: 2,
+        })));
+      }
+      calls.push({ ...(options || {}) });
+      if (!options?.confirmed) {
+        return {
+          ok: false,
+          needsConfirm: true,
+          endpoint: 'https://stub.example',
+          keyOrigin: 'https://saved.example',
+          error: '这会把已保存的 API Key 发送到 https://stub.example（它当前绑定在 https://saved.example）',
+        };
+      }
+      return {
+        ok: true,
+        service: options?.service || 'llm',
+        purpose: 'llm',
+        endpoint: 'https://stub.example',
+        models: ['qwen-max', 'qwen-vl-max'],
+        total: 5,
+        matched: 2,
+        filtered: true,
+        truncated: false,
+        keySource: 'saved',
+      };
+    });
+    try {
+      const result = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const url = document.getElementById('llmBaseUrl');
+        const urlBefore = url.value;
+        document.getElementById('btnFetchLlmModels').click();
+        await wait(400);
+        const confirmVisible = document.getElementById('confirmModal')?.hidden === false;
+        const confirmText = document.getElementById('confirmMessage')?.textContent || '';
+        document.getElementById('btnConfirmOk').click();
+        await wait(500);
+        const hint = document.getElementById('llmModelsHint')?.textContent || '';
+        const model = document.getElementById('llmModel');
+        const modelId = model.getAttribute('aria-controls') || '';
+        model.focus();
+        model.click();
+        let popup = null;
+        for (let i = 0; i < 20 && !popup; i += 1) {
+          await wait(50);
+          popup = modelId ? document.getElementById(modelId) : document.querySelector('.cb-popup');
+        }
+        const options = popup ? Array.from(popup.querySelectorAll('.cb-item')).map((el) => el.dataset.value) : [];
+        const modelExpanded = model.getAttribute('aria-expanded') || '';
+        const modelActive = document.activeElement ? document.activeElement.id || '' : '';
+        model.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await wait(120);
+        model.blur();
+        await wait(200);
+        return { confirmVisible, confirmText, hint, options, urlBefore, urlValue: url.value, modelExpanded, modelActive };
+      })()`);
+      const cancelled = await win.webContents.executeJavaScript(`(async () => {
+        document.getElementById('btnFetchLlmModels').click();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const visible = document.getElementById('confirmModal')?.hidden === false;
+        document.getElementById('btnConfirmCancel').click();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return {
+          visible,
+          hidden: document.getElementById('confirmModal')?.hidden ?? null,
+          hint: document.getElementById('llmModelsHint')?.textContent || '',
+        };
+      })()`);
+      const browseModels = () => win.webContents.executeJavaScript(`(() => {
+        const model = document.getElementById('llmModel');
+        model.focus();
+        model.click();
+        const popup = document.getElementById(model.getAttribute('aria-controls'));
+        const values = Array.from(popup?.querySelectorAll('.cb-item') || []).map((el) => el.dataset.value);
+        model.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        model.blur();
+        return values;
+      })()`);
+      await win.webContents.executeJavaScript(`document.getElementById('llmBaseUrl').value = ${JSON.stringify(raceUrl)}`);
+      assert.deepEqual(await browseModels(), [], '切换地址后应清空旧候选');
+      for (let i = 0; i < 2; i += 1) {
+        await win.webContents.executeJavaScript("document.getElementById('btnFetchLlmModels').click()");
+        await waitFor(() => delayedLists.length === i + 1);
+      }
+      delayedLists[1]('current-model');
+      await waitFor(async () => (await browseModels()).includes('current-model'));
+      delayedLists[0]('stale-model');
+      await delay(100);
+      assert.deepEqual(await browseModels(), ['current-model', 'shared-model'], '迟到的查询应被忽略');
+      await win.webContents.executeJavaScript(`document.getElementById('llmBaseUrl').value = ${JSON.stringify(result.urlBefore)}`);
+      // 清理桩留下的提示，避免影响后面的步骤
+      await win.webContents.executeJavaScript(`(() => {
+        const hint = document.getElementById('llmModelsHint');
+        if (hint) hint.textContent = '';
+        return null;
+      })()`);
+      // 后续步骤假定停在设置页
+      await go('settings');
+      await delay(600);
+      return {
+        candidates,
+        shotOpen,
+        result,
+        cancelled,
+        calls: calls.length,
+        confirmedCalls: calls.filter((item) => item.confirmed === true).length,
+      };
+    } finally {
+      for (const release of delayedLists) release('unused-model');
+      ipcMain.removeHandler('service:list-models');
+      ipcMain.handle('service:list-models', () => ({ ok: false, error: '自检桩：未注册模型列表服务' }));
+    }
+  }
+
+  function writePresetFixture(preset) {
+    const file = modelPresetsPath();
+    const store = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    store.items = [...(store.items || []).filter((item) => item.id !== preset.id), preset];
+    fs.writeFileSync(file, JSON.stringify(store), 'utf8');
+  }
 
   async function runModelsStep() {
+    const presetId = 'model-test';
+    writePresetFixture({
+      id: presetId,
+      name: '测试连接',
+      values: {
+        llm: { model: 'test-chat-model' },
+        asr: { model: 'test-asr-model' },
+        vision: { model: 'test-vision-model' },
+        knowledge: { embeddingEnabled: false, ragMode: 'lexical' },
+      },
+    });
     await go('models');
     await delay(800);
     const before = await win.webContents.executeJavaScript(`(() => {
@@ -1779,6 +2114,7 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
         updateDisabled: document.getElementById('mpUpdatePreset')?.disabled ?? null,
         deleteDisabled: document.getElementById('mpDeletePreset')?.disabled ?? null,
         envSection: Boolean(document.getElementById('mpEnv')),
+        envHidden: document.getElementById('mpEnv')?.hidden ?? null,
         connInModal: document.querySelectorAll('#settings fieldset[data-settings-tab="models-conn"]').length,
         config: {
           llmBaseUrl: cfg.llm?.baseUrl || '',
@@ -1792,10 +2128,10 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
     })()`);
     let applied = null;
     let restored = null;
-    if (before.options.includes('aliyun') && before.active !== 'aliyun') {
+    if (before.options.includes(presetId)) {
       applied = await win.webContents.executeJavaScript(`(async () => {
         const sel = document.getElementById('mpPresetSelect');
-        sel.value = 'aliyun';
+        sel.value = ${JSON.stringify(presetId)};
         document.getElementById('mpApplyPreset').click();
         await new Promise((resolve) => setTimeout(resolve, 1800));
         const cfg = window.__ID_WORKSPACE__.ctx.getState()?.config || {};
@@ -1829,6 +2165,7 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
         };
       })()`);
     }
+    deleteModelPreset(presetId);
     const shotPath = path.join(app.getPath('userData'), 'workspace-models-presets.png');
     try {
       fs.writeFileSync(shotPath, (await win.webContents.capturePage()).toPNG());
@@ -1848,6 +2185,279 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
       };
     })()`);
     return { before, applied, restored, pointer, shotPath };
+  }
+
+  // 自定义预设可引用 DASHSCOPE_API_KEY，切换时继续验证授权、撤销与稍后确认。
+  async function runEnvConsentStep() {
+    const preset = {
+      id: 'env-test',
+      name: '测试环境变量引用',
+      values: {
+        llm: { apiKeyEnv: 'DASHSCOPE_API_KEY' },
+        asr: { apiKeyEnv: 'DASHSCOPE_API_KEY' },
+        vision: { apiKeyEnv: 'DASHSCOPE_API_KEY' },
+      },
+    };
+    writePresetFixture(preset);
+    const saved = {
+      DASHSCOPE_API_KEY: process.env.DASHSCOPE_API_KEY,
+      ALI_API_KEY: process.env.ALI_API_KEY,
+      ALIBABA_CLOUD_API_KEY: process.env.ALIBABA_CLOUD_API_KEY,
+    };
+    process.env.DASHSCOPE_API_KEY = 'test-dashscope-key';
+    process.env.ALI_API_KEY = 'test-ali-key';
+    delete process.env.ALIBABA_CLOUD_API_KEY;
+    const restoreEnv = () => {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    };
+    const apply = (id) =>
+      win.webContents.executeJavaScript(`(async () => {
+        const sel = document.getElementById('mpPresetSelect');
+        sel.value = ${JSON.stringify(id)};
+        document.getElementById('mpApplyPreset').click();
+        await new Promise((resolve) => setTimeout(resolve, 1800));
+        return null;
+      })()`);
+    const snapshot = () =>
+      win.webContents.executeJavaScript(`(() => {
+        const cfg = window.__ID_WORKSPACE__.ctx.getState()?.config || {};
+        const box = document.getElementById('mpEnv');
+        return {
+          active: document.getElementById('mpPresetSelect')?.value || '',
+          hidden: box?.hidden ?? null,
+          text: document.getElementById('mpEnvText')?.textContent || '',
+          grants: Array.from(document.querySelectorAll('#mpEnvActions [data-env-action="grant"]')).map((el) => el.dataset.envName),
+          hasDecline: Boolean(document.querySelector('#mpEnvActions [data-env-action="decline"]')),
+          hasRevoke: Boolean(document.querySelector('#mpEnvActions [data-env-action="revoke"]')),
+          hasReopen: Boolean(document.querySelector('#mpEnvActions [data-env-action="reopen"]')),
+          llmEnv: cfg.llm?.apiKeyEnv || '',
+          asrEnv: cfg.asr?.apiKeyEnv || '',
+          visionEnv: cfg.vision?.apiKeyEnv || '',
+          llmKeyState: cfg.llm?.apiKeyEnvState || '',
+          llmBaseUrl: cfg.llm?.baseUrl || '',
+          llmModel: cfg.llm?.model || '',
+        };
+      })()`);
+    const clickAction = (action, name = '') =>
+      win.webContents.executeJavaScript(`(async () => {
+        const el = document.querySelector(
+          '#mpEnvActions [data-env-action="${action}"]${name ? `[data-env-name="${name}"]` : ''}',
+        );
+        if (el) el.click();
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        return Boolean(el);
+      })()`);
+
+    try {
+      await go('models');
+      await delay(600);
+      const original = await snapshot();
+
+      // ① 未授权：切换后只提示，不写引用
+      await apply(preset.id);
+      const prompted = await snapshot();
+      const shots = [];
+      const shoot = async (name) => {
+        const file = path.join(app.getPath('userData'), name);
+        try {
+          fs.writeFileSync(file, (await win.webContents.capturePage()).toPNG());
+          shots.push(file);
+        } catch {
+          // 截图失败不影响断言
+        }
+      };
+      await shoot('env-consent-prompt.png');
+
+      // ② 授权 DASHSCOPE_API_KEY：只写变量名
+      const clickedGrant = await clickAction('grant', 'DASHSCOPE_API_KEY');
+      const granted = await snapshot();
+      await shoot('env-consent-granted.png');
+
+      // ③ 取消授权：引用清空
+      const clickedRevoke = await clickAction('revoke');
+      const revoked = await snapshot();
+
+      // ④ 暂不：用原始引用重新布置测试预设（切走时会保存当前连接）。
+      await apply('custom');
+      writePresetFixture(preset);
+      await apply(preset.id);
+      const promptedAgain = await snapshot();
+      const clickedDecline = await clickAction('decline');
+      const declined = await snapshot();
+      await shoot('env-consent-declined.png');
+      await apply('custom');
+      writePresetFixture(preset);
+      await apply(preset.id);
+      const reprompted = await snapshot();
+
+      // ⑤ 授权名单里的另一个候选（预设本身引用 DASHSCOPE_API_KEY）：配置里应写成被授权的那个，
+      //    重新应用预设后仍然保留，且不再询问
+      const clickedAlt = await clickAction('grant', 'ALI_API_KEY');
+      const grantedAlt = await snapshot();
+      await shoot('env-consent-alt.png');
+      await apply('custom');
+      await apply(preset.id);
+      const keptAlt = await snapshot();
+
+      // 清理：清掉决定与引用，切回原预设
+      await win.webContents.executeJavaScript(`(async () => {
+        await window.__ID_WORKSPACE__.ctx.api.revokeModelPresetEnv(${JSON.stringify(preset.id)});
+        return null;
+      })()`);
+      await apply(original.active);
+      deleteModelPreset(preset.id);
+      const restored = await snapshot();
+      // 后续步骤假定停在设置页：把视图还原成进入本步骤前的状态
+      await go('settings');
+      await delay(600);
+      return {
+        shots,
+        original,
+        prompted,
+        clickedGrant,
+        granted,
+        clickedRevoke,
+        revoked,
+        promptedAgain,
+        clickedDecline,
+        declined,
+        reprompted,
+        clickedAlt,
+        grantedAlt,
+        keptAlt,
+        restored,
+      };
+    } finally {
+      restoreEnv();
+    }
+  }
+
+  // 连接表单：标签左 / 控件右、控件不再占满整行；弹层字号与输入框一致
+  async function runConnLayoutStep() {
+    await go('models');
+    await delay(700);
+    const layout = await win.webContents.executeJavaScript(`(async () => {
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const box = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), left: Math.round(r.left) };
+      };
+      const field = document.querySelector('fieldset[data-models-section="llm"] .mp-field');
+      const label = field ? field.querySelector('.mp-label') : null;
+      const model = document.getElementById('llmModel');
+      const fetchBtn = document.getElementById('btnFetchLlmModels');
+      const clearBtn = document.getElementById('btnClearLlmKey');
+      const pair = document.querySelector('fieldset[data-models-section="asr"] .mp-pair');
+      const lang = document.getElementById('asrLanguage');
+      const note = document.getElementById('llmModelsHint');
+      const presetSel = document.getElementById('mpPresetSelect');
+      const applyBtn = document.getElementById('mpApplyPreset');
+      const host = document.getElementById('mpModelsHost');
+      const url = document.getElementById('llmBaseUrl');
+      const popupId = url.getAttribute('aria-controls') || '';
+      const findPopup = () => (popupId ? document.getElementById(popupId) : document.querySelector('.cb-popup'));
+      url.focus();
+      let popup = null;
+      for (let i = 0; i < 12 && !popup; i += 1) {
+        await wait(60);
+        popup = findPopup();
+      }
+      if (!popup) {
+        url.click();
+        await wait(220);
+        popup = findPopup();
+      }
+      const expanded = url.getAttribute('aria-expanded') || '';
+      const activeId = document.activeElement ? document.activeElement.id || '' : '';
+      const item = popup ? popup.querySelector('.cb-item') : null;
+      const title = popup ? popup.querySelector('.cb-title') : null;
+      const hint = popup ? popup.querySelector('.cb-hint') : null;
+      return {
+        hostW: box(host).w,
+        labelW: box(label).w,
+        modelW: box(model).w,
+        modelH: box(model).h,
+        modelTop: box(model).top,
+        fetchBtnH: box(fetchBtn).h,
+        fetchBtnTop: box(fetchBtn).top,
+        clearBtnH: box(clearBtn).h,
+        pairW: box(pair).w,
+        langW: box(lang).w,
+        expanded,
+        activeId,
+        noteText: note ? note.textContent.trim() : '',
+        noteDisplay: note ? getComputedStyle(note).display : '',
+        bannerTextLeft: (() => {
+          const banner = document.getElementById('asrProtocolHint');
+          if (!banner) return 0;
+          const r = banner.getBoundingClientRect();
+          return Math.round(r.left + parseFloat(getComputedStyle(banner).paddingLeft));
+        })(),
+        asrUrlTextLeft: (() => {
+          const input = document.getElementById('asrUrl');
+          const r = input.getBoundingClientRect();
+          const style = getComputedStyle(input);
+          return Math.round(r.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth));
+        })(),
+        presetSelH: box(presetSel).h,
+        applyBtnH: box(applyBtn).h,
+        popup: popup
+          ? {
+              fontSize: getComputedStyle(popup).fontSize,
+              itemHeight: item ? getComputedStyle(item).height : '',
+              titleWeight: title ? getComputedStyle(title).fontWeight : '',
+              hintSize: hint ? getComputedStyle(hint).fontSize : '',
+              width: box(popup).w,
+            }
+          : null,
+      };
+    })()`);
+    const shotPopup = path.join(app.getPath('userData'), 'models-conn-popup.png');
+    try {
+      fs.writeFileSync(shotPopup, (await win.webContents.capturePage()).toPNG());
+    } catch (error) {
+      // 截图失败不影响断言
+    }
+    const popupClosed = await win.webContents.executeJavaScript(`(async () => {
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const url = document.getElementById('llmBaseUrl');
+      url.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(140);
+      const gone = !document.querySelector('.cb-popup');
+      url.blur();
+      return gone;
+    })()`);
+    const shot = path.join(app.getPath('userData'), 'models-conn-layout.png');
+    try {
+      fs.writeFileSync(shot, (await win.webContents.capturePage()).toPNG());
+    } catch (error) {
+      // 截图失败不影响断言
+    }
+    // 向量 / 视觉两组另存截图，方便人工核对勾选行与操作行
+    const shots = { vector: '', vision: '' };
+    for (const section of ['vector', 'vision']) {
+      await win.webContents.executeJavaScript(`(async () => {
+        const el = document.querySelector('fieldset[data-models-section="${section}"]');
+        if (el) el.scrollIntoView({ block: 'start' });
+        await new Promise((resolve) => setTimeout(resolve, 260));
+        return null;
+      })()`);
+      const target = path.join(app.getPath('userData'), `models-conn-${section}.png`);
+      try {
+        fs.writeFileSync(target, (await win.webContents.capturePage()).toPNG());
+        shots[section] = target;
+      } catch (error) {
+        // 截图失败不影响断言
+      }
+    }
+    // 后续步骤假定停在设置页
+    await go('settings');
+    await delay(600);
+    return { ...layout, popupClosed, shot, shotPopup, shots };
   }
 
   const settingsMounted = await step('设置页挂载', () =>
@@ -1883,6 +2493,54 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
     );
     await delay(500);
     return win.webContents.executeJavaScript('window.__wsProbe');
+  });
+
+  // 放在最后：选中 ASR 候选会连带切换协议与模型（会弄脏表单，不影响前面的步骤）
+  const asrCandidate = await step('ASR 候选联动切换协议', async () => {
+    await go('models');
+    await delay(700);
+    return win.webContents.executeJavaScript(`(() => {
+      const url = document.getElementById('asrUrl');
+      const protocol = document.getElementById('asrProtocol');
+      const model = document.getElementById('asrModel');
+      const autoStart = document.getElementById('asrAutoStartLocal');
+      const original = {
+        url: url.value,
+        protocol: protocol.value,
+        model: model.value,
+        autoStart: autoStart.checked,
+      };
+      url.value = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+      url.dispatchEvent(new Event('change', { bubbles: true }));
+      const bailian = {
+        url: url.value,
+        protocol: protocol.value,
+        model: model.value,
+        autoStart: autoStart.checked,
+      };
+      const labels = Array.from(protocol.options).map((option) => option.textContent || '');
+      url.value = 'wss://rtasr.xfyun.cn/v1/ws';
+      url.dispatchEvent(new Event('change', { bubbles: true }));
+      const xfyun = {
+        protocol: protocol.value,
+        banner: document.getElementById('asrProtocolHint')?.textContent || '',
+        bannerClass: document.getElementById('asrProtocolHint')?.className || '',
+      };
+      url.value = 'http://127.0.0.1:8080/inference';
+      url.dispatchEvent(new Event('change', { bubbles: true }));
+      const local = {
+        url: url.value,
+        protocol: protocol.value,
+        model: model.value,
+        autoStart: autoStart.checked,
+      };
+      url.value = original.url;
+      protocol.value = original.protocol;
+      model.value = original.model;
+      autoStart.checked = original.autoStart;
+      url.dispatchEvent(new Event('input', { bubbles: true }));
+      return { original, bailian, local, xfyun, labels };
+    })()`);
   });
 
   const ipcFailures = (await win.webContents.executeJavaScript('window.__wsIpcFailures || []')) || [];
@@ -2053,6 +2711,11 @@ if (!meetingLite.channelsAfterComposer) failures.push('面试会议页的电平�
       if (!homeCardsRemoved.checkGoto.includes(target)) {
         failures.push(`「面试前检查」缺少跳转 ${target} 的入口`);
       }
+    }
+    if (homeCardsRemoved.checkGoto.filter((t) => t === 'settings').length !== 1) {
+      failures.push(
+        `「面试前检查」应只有「画像预设」跳设置页（实际 ${homeCardsRemoved.checkGoto.join(',')}）`,
+      );
     }
     if (
       !homeCardsRemoved.status ||
@@ -2347,29 +3010,31 @@ if (homeSession.noticeClosed?.hiddenBefore !== false || homeSession.noticeClosed
   }
   if (modelsPage) {
     const { before, applied, restored, pointer } = modelsPage;
-    if (!before.options.includes('custom') || !before.options.includes('aliyun')) {
-      failures.push(`模型预设下拉缺少「自定义」或内置「阿里云」（${before.options.join(',')}）`);
+    if (!before.options.includes('custom') || before.options.includes('aliyun')) {
+      failures.push(`模型预设下拉应显示「自定义」并移除内置「阿里云」（${before.options.join(',')}）`);
     }
+    if (!applied || !restored) failures.push('没有完成自定义模型预设切换和还原');
     if (before.conn !== 4 || before.sections.join(',') !== 'llm,asr,vector,vision') {
       failures.push(`模型配置页连接分组不对（${before.sections.join(',')}）`);
     }
     if (before.service !== 1) failures.push(`模型配置页缺少服务状态分组（${before.service}）`);
     if (!before.help.includes('model-presets.json')) failures.push('模型配置页没有说明预设文件位置');
     if (before.connInModal !== 0) failures.push(`模型配置页挂载时连接分组不该同时留在设置弹窗里（${before.connInModal}）`);
-    if (before.envSection) failures.push('模型配置页不应再有环境变量授权提示框');
+    if (!before.envSection) failures.push('模型配置页缺少环境变量授权提示框');
+    if (before.envHidden !== true) failures.push('没有待决定的授权时提示框应默认隐藏');
     if (pointer.connCount !== 4) failures.push(`离开模型配置页后连接分组没有回到设置弹窗（${pointer.connCount}）`);
     if (before.formLlmUrl !== before.config.llmBaseUrl) failures.push('模型配置页表单没有回填 LLM Base URL');
     if (!pointer.button || !pointer.hidden) failures.push(`设置弹窗缺少模型配置入口或连接分组未隐藏（${JSON.stringify(pointer)}）`);
     if (applied) {
-      if (applied.active !== 'aliyun') failures.push(`应用内置预设后下拉未切到 aliyun（${applied.active}）`);
-      if (applied.llmModel !== 'deepseek-v4.1-flash-1017') failures.push(`阿里云预设 LLM 型号不对（${applied.llmModel}）`);
-      if (applied.asrModel !== 'qwen3-asr-flash-realtime') failures.push(`阿里云预设 ASR 型号不对（${applied.asrModel}）`);
-      if (applied.visionModel !== 'deepseek-v4.1-flash-1017') failures.push(`阿里云预设视觉型号不对（${applied.visionModel}）`);
+      if (applied.active !== 'model-test') failures.push(`应用自定义预设失败（${applied.active}）`);
+      if (applied.llmModel !== 'test-chat-model') failures.push(`自定义预设 LLM 型号不对（${applied.llmModel}）`);
+      if (applied.asrModel !== 'test-asr-model') failures.push(`自定义预设 ASR 型号不对（${applied.asrModel}）`);
+      if (applied.visionModel !== 'test-vision-model') failures.push(`自定义预设视觉型号不对（${applied.visionModel}）`);
       if (applied.embeddingEnabled !== false || applied.ragMode !== 'lexical') {
-        failures.push(`阿里云预设应关闭向量、只用 BM25（enabled=${applied.embeddingEnabled}, ragMode=${applied.ragMode}）`);
+        failures.push(`自定义预设应关闭向量、只用 BM25（enabled=${applied.embeddingEnabled}, ragMode=${applied.ragMode}）`);
       }
       if (applied.formLlmModel !== applied.llmModel) failures.push('应用预设后表单没有刷新');
-      if (applied.updateDisabled !== true) failures.push('内置预设不应允许「更新到当前预设」');
+      if (applied.updateDisabled !== false) failures.push('应允许更新自定义预设');
     }
     if (restored) {
       if (restored.active !== before.active) failures.push(`切回原预设失败（${restored.active}）`);
@@ -2379,6 +3044,211 @@ if (homeSession.noticeClosed?.hiddenBefore !== false || homeSession.noticeClosed
         }
       }
     }
+  }
+  if (envConsent) {
+    const {
+      original,
+      prompted,
+      clickedGrant,
+      granted,
+      clickedRevoke,
+      revoked,
+      promptedAgain,
+      clickedDecline,
+      declined,
+      reprompted,
+      clickedAlt,
+      grantedAlt,
+      keptAlt,
+      restored,
+    } = envConsent;
+    if (prompted.hidden !== false) failures.push('切换到自定义测试预设后应弹出环境变量授权提示');
+    if (prompted.grants.join(',') !== 'DASHSCOPE_API_KEY,ALI_API_KEY') {
+      failures.push(`授权提示应按优先级列出本机存在的候选（${prompted.grants.join(',')}）`);
+    }
+    if (!prompted.hasDecline) failures.push('授权提示缺少「暂不」');
+    if (prompted.llmEnv || prompted.asrEnv || prompted.visionEnv) {
+      failures.push(`未授权时不应写入环境变量引用（${prompted.llmEnv}/${prompted.asrEnv}/${prompted.visionEnv}）`);
+    }
+    if (!clickedGrant) failures.push('没有点到「授权使用 DASHSCOPE_API_KEY」');
+    if (
+      granted.llmEnv !== 'DASHSCOPE_API_KEY' ||
+      granted.asrEnv !== 'DASHSCOPE_API_KEY' ||
+      granted.visionEnv !== 'DASHSCOPE_API_KEY'
+    ) {
+      failures.push(`授权后应写入变量名（${granted.llmEnv}/${granted.asrEnv}/${granted.visionEnv}）`);
+    }
+    if (granted.llmKeyState !== 'active') failures.push(`授权后应从环境变量取 Key（${granted.llmKeyState}）`);
+    if (!granted.hasRevoke || granted.grants.length) failures.push('授权后应显示「取消授权」且不再询问');
+    if (!clickedRevoke) failures.push('没有点到「取消授权」');
+    if (revoked.llmEnv || revoked.asrEnv || revoked.visionEnv) {
+      failures.push('取消授权后应清空环境变量引用');
+    }
+    if (revoked.hidden !== true) failures.push('取消授权后提示框应隐藏');
+    if (promptedAgain.grants.join(',') !== 'DASHSCOPE_API_KEY,ALI_API_KEY') {
+      failures.push('取消授权后再次切换应重新询问');
+    }
+    if (!clickedDecline) failures.push('没有点到「暂不」');
+    if (declined.llmEnv || declined.asrEnv || declined.visionEnv) {
+      failures.push('选择「暂不」后不应写入环境变量引用');
+    }
+    if (declined.hidden !== true || declined.text || declined.hasReopen) {
+      failures.push(`选择「暂不」后提示框应完全消失（hidden=${declined.hidden}，text=${declined.text}）`);
+    }
+    if (reprompted.hidden !== false || reprompted.grants.join(',') !== 'DASHSCOPE_API_KEY,ALI_API_KEY') {
+      failures.push('「暂不」后下次切换到该预设应再次询问');
+    }
+    if (!clickedAlt) failures.push('没有点到「授权使用 ALI_API_KEY」');
+    if (
+      grantedAlt.llmEnv !== 'ALI_API_KEY' ||
+      grantedAlt.asrEnv !== 'ALI_API_KEY' ||
+      grantedAlt.visionEnv !== 'ALI_API_KEY'
+    ) {
+      failures.push(`授权另一个候选后应写成该变量（${grantedAlt.llmEnv}/${grantedAlt.asrEnv}/${grantedAlt.visionEnv}）`);
+    }
+    if (grantedAlt.llmKeyState !== 'active') {
+      failures.push(`授权另一个候选后应从环境变量取 Key（${grantedAlt.llmKeyState}）`);
+    }
+    if (!grantedAlt.text.includes('ALI_API_KEY') || !grantedAlt.hasRevoke) {
+      failures.push('授权另一个候选后状态行应显示该变量与「取消授权」');
+    }
+    if (keptAlt.llmEnv !== 'ALI_API_KEY' || keptAlt.asrEnv !== 'ALI_API_KEY') {
+      failures.push(`重新应用预设后应保留已授权的变量名（${keptAlt.llmEnv}/${keptAlt.asrEnv}）`);
+    }
+    if (keptAlt.grants.length || keptAlt.hasDecline) {
+      failures.push('已授权后重新应用预设不应再询问');
+    }
+    if (restored.llmBaseUrl !== original.llmBaseUrl || restored.llmModel !== original.llmModel) {
+      failures.push(
+        `清理后未还原原预设（${restored.llmBaseUrl} / ${restored.llmModel} ≠ ${original.llmBaseUrl} / ${original.llmModel}）`,
+      );
+    }
+  }
+  if (modelList) {
+    const { candidates, result, cancelled, calls, confirmedCalls } = modelList;
+    const chat = candidates.chat || {};
+    if (!chat.values?.includes('https://dashscope.aliyuncs.com/compatible-mode/v1')) {
+      failures.push('Base URL 候选缺少阿里云百炼');
+    }
+    if (!chat.titles?.includes('阿里云百炼')) failures.push('候选缺少服务商名称');
+    if (!chat.hints?.some((hint) => hint.includes('dashscope.aliyuncs.com'))) {
+      failures.push('候选缺少灰色地址小字');
+    }
+    if ((chat.groups || []).join(',') !== '云端,本机') {
+      failures.push(`候选应按云端 / 本机分组（${(chat.groups || []).join(',')}）`);
+    }
+    if ((candidates.asr?.groups || []).join(',') !== '云端,本机') {
+      failures.push(`ASR 候选应按云端 / 本机分组（${(candidates.asr?.groups || []).join(',')}）`);
+    }
+    if (!candidates.asr?.badges?.includes('推荐')) {
+      failures.push('ASR 候选应给百炼标「推荐」');
+    }
+    if ((candidates.asr?.badges || []).filter((badge) => badge === '实验性').length !== 2) {
+      failures.push(`ASR 候选应给火山豆包与讯飞标「实验性」（${(candidates.asr?.badges || []).join(',')}）`);
+    }
+    if (!chat.scrollable) failures.push('候选列表超出时应该可滚动');
+    if (candidates.afterDown !== 'https://api.openai.com/v1') {
+      failures.push(`方向键应移动选中项（${candidates.afterDown}）`);
+    }
+    if (!candidates.closedAfterEsc) failures.push('Esc 应收起候选列表');
+    if (candidates.activeNavAfterEsc !== 'models') {
+      failures.push(`Esc 只应收起列表，不应离开页面（${candidates.activeNavAfterEsc}）`);
+    }
+    if (!candidates.asr?.values?.includes('http://127.0.0.1:8080/inference')) {
+      failures.push('ASR 候选缺少本机 Whisper');
+    }
+    if (candidates.role !== 'combobox') failures.push('输入框应标记为 combobox');
+    if (!result.confirmVisible || !result.confirmText.includes('stub.example')) {
+      failures.push('跨来源时应先弹出确认');
+    }
+    if (result.options.join(',') !== 'qwen-max,qwen-vl-max') {
+      failures.push(`模型候选应按用途过滤（${result.options.join(',')}）`);
+    }
+    if (!result.hint.includes('已获取 5 个模型') || !result.hint.includes('其中 2 个符合')) {
+      failures.push(`获取模型后的提示文案不对（${result.hint}）`);
+    }
+    if (result.urlValue !== result.urlBefore) failures.push('获取模型不应改动地址');
+    if (!cancelled.visible || cancelled.hidden !== true || !cancelled.hint.includes('已取消')) {
+      failures.push(`取消后不应发起请求（${cancelled.visible}/${cancelled.hidden}/${cancelled.hint}）`);
+    }
+    if (calls !== 3 || confirmedCalls !== 1) {
+      failures.push(`模型列表调用次数不对（${calls}/${confirmedCalls}）`);
+    }
+  }
+  if (asrCandidate) {
+    const { bailian, local, xfyun, labels } = asrCandidate;
+    if (!labels.some((text) => text.includes('阿里云百炼实时') && text.includes('推荐'))) {
+      failures.push('转写协议下拉应给百炼标「推荐」');
+    }
+    if (!labels.some((text) => text.includes('火山豆包实时') && text.includes('实验性'))) {
+      failures.push('转写协议下拉应给火山豆包标「实验性」');
+    }
+    if (!labels.some((text) => text.includes('讯飞实时') && text.includes('实验性'))) {
+      failures.push('转写协议下拉应给讯飞标「实验性」');
+    }
+    if (xfyun?.protocol !== 'xfyun-realtime') {
+      failures.push(`选中讯飞地址应切到讯飞实时协议（${xfyun?.protocol}）`);
+    }
+    if (!String(xfyun?.banner || '').includes('实验性')) {
+      failures.push(`讯飞协议应在提示条里说明实验性（${xfyun?.banner}）`);
+    }
+    if (bailian.protocol !== 'dashscope-realtime') {
+      failures.push(`选中百炼候选应切到实时协议（${bailian.protocol}）`);
+    }
+    if (bailian.model !== 'qwen3-asr-flash-realtime') {
+      failures.push(`选中百炼候选应填实时模型（${bailian.model}）`);
+    }
+    if (bailian.autoStart !== false) failures.push('选中百炼候选应关闭本地 ASR 自动启动');
+    if (local.protocol !== 'whisper-http') {
+      failures.push(`选中本机候选应切回 Whisper HTTP（${local.protocol}）`);
+    }
+    if (local.model !== 'large-v3-turbo') {
+      failures.push(`选中本机候选应填本机模型（${local.model}）`);
+    }
+    if (local.autoStart !== true) failures.push('选中本机候选应打开本地 ASR 自动启动');
+  }
+  if (connLayout) {
+    if (connLayout.labelW <= 0 || connLayout.labelW > 110) {
+      failures.push(`连接表单标签列宽度异常（${connLayout.labelW}）`);
+    }
+    if (connLayout.modelW <= 0 || connLayout.modelW > 560) {
+      failures.push(`模型输入框不应占满整行（${connLayout.modelW}）`);
+    }
+    if (connLayout.modelH !== 28 || connLayout.fetchBtnH !== 28) {
+      failures.push(`输入框与按钮应同高 28px（${connLayout.modelH}/${connLayout.fetchBtnH}）`);
+    }
+    if (Math.abs(connLayout.modelTop - connLayout.fetchBtnTop) > 1) {
+      failures.push('「获取可用模型」应与模型输入框在同一行');
+    }
+    if (connLayout.langW <= 0 || connLayout.langW > 220) {
+      failures.push(`语言输入框应保持短宽度（${connLayout.langW}）`);
+    }
+    if (connLayout.presetSelH !== 28 || connLayout.applyBtnH !== 28) {
+      failures.push(`预设区控件应统一 28px（${connLayout.presetSelH}/${connLayout.applyBtnH}）`);
+    }
+    if (Math.abs(connLayout.bannerTextLeft - connLayout.asrUrlTextLeft) > 2) {
+      failures.push(`协议提示应与输入框文字左对齐（${connLayout.bannerTextLeft} / ${connLayout.asrUrlTextLeft}）`);
+    }
+    if (connLayout.noteText === '' && connLayout.noteDisplay !== 'none') {
+      failures.push('空的提示文字不应占位');
+    }
+    if (!connLayout.popup) {
+      failures.push('Base URL 候选弹层未出现');
+    } else {
+      if (connLayout.popup.fontSize !== '12px') {
+        failures.push(`弹层字号应为 12px（${connLayout.popup.fontSize}）`);
+      }
+      if (connLayout.popup.itemHeight !== '30px') {
+        failures.push(`弹层行高应为 30px（${connLayout.popup.itemHeight}）`);
+      }
+      if (connLayout.popup.titleWeight !== '500') {
+        failures.push(`弹层标题字重应为 500（${connLayout.popup.titleWeight}）`);
+      }
+      if (connLayout.popup.hintSize !== '11px') {
+        failures.push(`弹层地址灰字应为 11px（${connLayout.popup.hintSize}）`);
+      }
+    }
+    if (connLayout.popupClosed !== true) failures.push('Esc 后候选弹层未收起');
   }
   if (escWentHome === false) failures.push('Esc 未回到主页');
   if (settingsRestored === false) failures.push('离开设置后弹窗未还原');
@@ -2421,6 +3291,9 @@ if (homeSession.noticeClosed?.hiddenBefore !== false || homeSession.noticeClosed
     startNoAudio,
     homeSession,
     sessionReplay,
+    modelList,
+    connLayout,
+    asrCandidate,
     escWentHome,
     settingsRestored,
     broadcastOpacity,

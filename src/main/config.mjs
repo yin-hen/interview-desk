@@ -5,6 +5,7 @@ import { DEFAULT_CONFIG, mergeConfig } from '../shared/defaults.mjs';
 import {
   PRESET_CUSTOM_ID,
   PRESET_SECRET_FIELDS,
+  RETIRED_ALIYUN_PRESET_ID,
   envKeyState,
   isEnvName,
   isPresetId,
@@ -438,6 +439,15 @@ function readConfig() {
     next.llm.model = DEFAULT_CONFIG.llm.model;
     migrated = true;
   }
+  // 出厂默认接口地址迁移：没填 Key、也没指定环境变量时，把旧默认地址换成本机默认地址
+  if (
+    next.llm?.baseUrl === LEGACY_DEFAULT_LLM_BASE_URL &&
+    !String(next.llm?.apiKey || '').trim() &&
+    !String(next.llm?.apiKeyEnv || '').trim()
+  ) {
+    next.llm.baseUrl = DEFAULT_CONFIG.llm.baseUrl;
+    migrated = true;
+  }
   // 旧「录音总开关」迁移：没开录音的配置升级后仍然不录音（主页开关置为关），
   // 之后是否录音只看 recording.keepEnabled；audio 归一化为 true，避免下次启动重复迁移
   if (raw?.recording && raw.recording.audio !== true) {
@@ -628,7 +638,16 @@ function sanitizeValue(value, template, key = '') {
       return value.toUpperCase() === 'POST' ? 'POST' : 'PUT';
     }
     if (key === 'asr.protocol') {
-      return ['auto', 'whisper-http', 'dashscope-realtime'].includes(value) ? value : 'auto';
+      return [
+        'auto',
+        'whisper-http',
+        'dashscope-realtime',
+        'openai-realtime',
+        'volcengine-realtime',
+        'xfyun-realtime',
+      ].includes(value)
+        ? value
+        : 'auto';
     }
     if (key === 'audio.source') {
       return ['loopback', 'microphone', 'mixed'].includes(value) ? value : 'loopback';
@@ -970,6 +989,8 @@ export function saveServiceProfile({ id = '', name = '', fromCurrent = true } = 
       protocol: source.asr?.protocol || 'auto',
       url: String(source.asr?.url || '').trim(),
       model: String(source.asr?.model || '').trim(),
+      appId: String(source.asr?.appId || '').trim(),
+      resourceId: String(source.asr?.resourceId || '').trim(),
       language: String(source.asr?.language || 'zh').trim(),
       prompt: String(source.asr?.prompt || '').slice(0, 4000),
       autoStartLocal: source.asr?.autoStartLocal !== false,
@@ -1037,6 +1058,8 @@ export function applyServiceProfile(id) {
     protocol: profile.asr.protocol || 'auto',
     url: profile.asr.url,
     model: profile.asr.model,
+    appId: profile.asr.appId || '',
+    resourceId: profile.asr.resourceId || '',
     language: profile.asr.language,
     prompt: profile.asr.prompt || '',
     autoStartLocal: profile.asr.autoStartLocal !== false,
@@ -1093,9 +1116,8 @@ export function publicConfig(config = getConfig()) {
     section.apiKeyEnvState = info.state;
   }
   if (copy.modelPresets) {
-    copy.modelPresets = {
-      activeId: String(config.modelPresets?.activeId || PRESET_CUSTOM_ID),
-    };
+    const activeId = String(config.modelPresets.activeId || PRESET_CUSTOM_ID);
+    copy.modelPresets = { activeId: activeId === RETIRED_ALIYUN_PRESET_ID ? PRESET_CUSTOM_ID : activeId };
   }
   if (Array.isArray(copy.serviceProfiles?.items)) {
     copy.serviceProfiles.items = copy.serviceProfiles.items.map((profile, index) =>

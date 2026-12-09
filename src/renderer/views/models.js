@@ -34,6 +34,10 @@ export default {
           <button class="pill small-pill" id="mpSavePreset" type="button">把当前配置另存为预设</button>
         </div>
         <p class="field-help" id="mpPresetHelp" data-note-id="mp-preset-help"></p>
+        <div class="mp-env" id="mpEnv" hidden>
+          <p class="mp-env-text" id="mpEnvText"></p>
+          <div class="mp-env-actions" id="mpEnvActions"></div>
+        </div>
         <p class="mp-warning" id="mpPresetWarning" hidden></p>
       </section>
 
@@ -53,12 +57,17 @@ export default {
     const summaryEl = container.querySelector('#mpPresetSummary');
     const helpEl = container.querySelector('#mpPresetHelp');
     const warningEl = container.querySelector('#mpPresetWarning');
+    const envBox = container.querySelector('#mpEnv');
+    const envText = container.querySelector('#mpEnvText');
+    const envActions = container.querySelector('#mpEnvActions');
     const saveBtn = container.querySelector('#mpSave');
     const saveHint = container.querySelector('#mpSaveHint');
     const host = container.querySelector('#mpModelsHost');
 
     let presets = null;
     let activeSignature = '';
+    // 待用户决定的环境变量授权：{ presetId, candidates }
+    let envPrompt = null;
 
     const activeItem = () => (presets?.items || []).find((item) => item.id === presetSel.value) || null;
 
@@ -78,12 +87,83 @@ export default {
       deleteBtn.disabled = !item || item.builtin || item.id === 'custom';
       updateBtn.disabled = deleteBtn.disabled;
       helpEl.textContent =
-        `预设会一次性切换 LLM、语音识别、向量与视觉四类模型配置；切换前当前配置会自动存回当前预设（内置预设只读，不会被覆盖）。` +
+        `预设会一次性切换 LLM、语音识别、向量与视觉四类模型配置。切换前，当前配置会自动存回对应的可编辑预设。` +
         `自定义预设保存在你的用户数据目录（${presets?.path || 'model-presets.json'}），属于用户数据，不进安装包、不上传；最多 ${presets?.maxUserPresets || 12} 套。`;
       warningEl.hidden = !presets?.warning;
       warningEl.textContent = presets?.warning ? `预设文件提示：${presets.warning}` : '';
+      renderEnv();
       // textContent 会清掉子节点：每次重渲染后重新补上说明框的关闭按钮
       applyDismissible(container);
+    }
+
+    /**
+     * 环境变量授权提示：
+     *   切换到引用这些变量的预设时问一次（没发现变量就不问），选完提示框就消失；
+     *   已授权则留一行，随时可以取消授权；「暂不」不留任何状态，下次切换再问。
+     */
+    function renderEnv() {
+      const item = activeItem();
+      const consent = item?.envConsent || {};
+      const granted = Object.keys(consent).filter((name) => consent[name] === 'granted');
+      const prompt = envPrompt && item && envPrompt.presetId === item.id ? envPrompt : null;
+      const candidates = prompt?.candidates || [];
+      if (prompt && candidates.length) {
+        envText.textContent =
+          `检测到本机环境变量 ${candidates.join('、')}（阿里云百炼常用）。` +
+          '授权后只把变量名写进配置，Key 运行时从环境变量读取，不会保存到任何文件；' +
+          '不授权则该预设不带 Key，需要你自己在连接设置里填。下次切换到这个预设时还会再问一次。';
+        envActions.innerHTML =
+          candidates
+            .map(
+              (name) =>
+                `<button class="pill small-pill" type="button" data-env-action="grant" data-env-name="${esc(name)}">授权使用 ${esc(name)}</button>`,
+            )
+            .join('') + '<button class="link" type="button" data-env-action="decline">暂不</button>';
+        envBox.hidden = false;
+        return;
+      }
+      if (granted.length) {
+        const present = (presets?.envCandidates || []).includes(granted[0]);
+        envText.textContent =
+          `已授权使用环境变量 ${granted.join('、')}：只保存变量名，Key 运行时从环境变量读取，不落盘。` +
+          (present ? '' : '（本机现在找不到这个变量，Key 不会生效）');
+        envActions.innerHTML =
+          '<button class="link danger" type="button" data-env-action="revoke">取消授权</button>';
+        envBox.hidden = false;
+        return;
+      }
+      envBox.hidden = true;
+      envText.textContent = '';
+      envActions.innerHTML = '';
+    }
+
+    async function handleEnvAction(action, envName) {
+      const item = activeItem();
+      const presetId = envPrompt?.presetId || item?.id || '';
+      if (!presetId) return;
+      try {
+        if (action === 'grant' || action === 'decline') {
+          const res = await ctx.api.setModelPresetEnvConsent({
+            presetId,
+            envName: action === 'grant' ? envName : '',
+            granted: action === 'grant',
+          });
+          envPrompt = null;
+          await reload(res?.presets);
+          ctx.toast(
+            action === 'grant'
+              ? `已授权使用 ${envName}`
+              : '已选择暂不；下次切换到这个预设时会再问一次',
+          );
+        } else if (action === 'revoke') {
+          const res = await ctx.api.revokeModelPresetEnv(presetId);
+          envPrompt = null;
+          await reload(res?.presets);
+          ctx.toast('已取消授权，配置里的环境变量引用已清除');
+        }
+      } catch (error) {
+        ctx.toast(`操作失败：${error.message}`);
+      }
     }
 
     async function reload(next) {
@@ -118,6 +198,11 @@ export default {
       }
       try {
         const res = await ctx.api.applyModelPreset(id);
+        const env = res?.env || null;
+        envPrompt =
+          env?.needsConsent && (env.candidates || []).length
+            ? { presetId: res?.id || id, candidates: env.candidates }
+            : null;
         await reload(res?.presets);
         ctx.toast(`已切换预设：${res?.name || id}`);
       } catch (error) {
@@ -198,6 +283,11 @@ export default {
     }
 
     applyBtn.addEventListener('click', () => void applyPreset());
+    envBox.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-env-action]');
+      if (!button) return;
+      void handleEnvAction(button.dataset.envAction || '', button.dataset.envName || '');
+    });
     savePresetBtn.addEventListener('click', () => void savePreset());
     updateBtn.addEventListener('click', () => void updatePreset());
     deleteBtn.addEventListener('click', () => void deletePreset());

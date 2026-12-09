@@ -263,6 +263,153 @@ app.whenReady().then(async () => {
       app.isReady = origIsReady;
     }
 
+    // 「获取可用模型」：已保存的 Key 要发到别的地址时先确认，返回值里绝不能带 Key
+    const { listServiceModels } = await import('../src/main/services.mjs');
+    resetConfigCache();
+    saveConfig({ llm: { baseUrl: 'https://saved.example/v1', apiKey: fakeLlmKey } });
+    const gated = await listServiceModels({ service: 'llm', baseUrl: 'https://other.example/v1' });
+    assert.equal(gated.ok, false);
+    assert.equal(gated.needsConfirm, true);
+    assert.equal(gated.endpoint, 'https://other.example');
+    assert.ok(!JSON.stringify(gated).includes(fakeLlmKey), 'needsConfirm 结果不能带 Key');
+    const unreachable = await listServiceModels({
+      service: 'llm',
+      baseUrl: 'http://127.0.0.1:1/v1',
+      apiKey: fakeLlmKey,
+    });
+    assert.equal(unreachable.ok, false);
+    assert.ok(!JSON.stringify(unreachable).includes(fakeLlmKey), '失败结果不能带 Key');
+    const unknown = await listServiceModels({ service: 'nope', baseUrl: 'https://x.example/v1' });
+    assert.equal(unknown.ok, false);
+
+    const officialRealtime = 'wss://api.openai.com/v1/realtime?intent=transcription';
+    saveConfig({ network: { localOnly: false }, asr: { url: officialRealtime, apiKey: fakeLlmKey } });
+    const originalFetch = globalThis.fetch;
+    const modelRequests = [];
+    try {
+      globalThis.fetch = async (url, options) => {
+        modelRequests.push({ url: String(url), authorization: new Headers(options.headers).get('authorization') });
+        return Response.json({ data: [{ id: 'gpt-live-transcribe' }] });
+      };
+      const openaiAsr = await listServiceModels({ service: 'asr', baseUrl: officialRealtime });
+      assert.equal(openaiAsr.ok, true, openaiAsr.error);
+      assert.deepEqual(openaiAsr.models, ['gpt-live-transcribe']);
+      for (const baseUrl of [
+        'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel',
+        'wss://rtasr.xfyun.cn/v1/ws',
+        'wss://other.example/v1/realtime?intent=transcription',
+      ]) {
+        const unsupported = await listServiceModels({ service: 'asr', baseUrl });
+        assert.equal(unsupported.ok, false);
+        assert.match(unsupported.error, /手动填写/);
+      }
+      saveConfig({
+        network: { localOnly: true },
+        llm: { baseUrl: 'http://127.0.0.1:3425/v1', apiKeyAction: 'clear' },
+        asr: { url: 'http://127.0.0.1:8080/inference', apiKeyAction: 'clear' },
+        knowledge: { embeddingBaseUrl: 'http://127.0.0.1:11434/v1' },
+        upload: { mode: 'local' },
+      });
+      const blocked = await listServiceModels({ service: 'asr', baseUrl: officialRealtime });
+      assert.equal(blocked.ok, false);
+      assert.match(blocked.error, /本机回环/);
+      assert.deepEqual(modelRequests, [{ url: 'https://api.openai.com/v1/models', authorization: `Bearer ${fakeLlmKey}` }]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      saveConfig({ network: { localOnly: false } });
+    }
+
+    // 真实拉取：本地起一个 /v1/models 桩，验证鉴权分支、地址推导与按用途过滤
+    const http = await import('node:http');
+    const server = http.createServer((req, res) => {
+      if (req.url !== '/v1/models') {
+        res.writeHead(404, { 'content-type': 'application/json' }).end('{}');
+        return;
+      }
+      if (req.headers.authorization !== `Bearer ${fakeLlmKey}`) {
+        res.writeHead(401, { 'content-type': 'application/json' }).end('{}');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          data: [
+            { id: 'qwen-max' },
+            { id: 'text-embedding-v3' },
+            { id: 'bge-m3' },
+            { id: 'qwen3-asr-flash-realtime' },
+            { id: 'gte-rerank' },
+            { id: 'qwen-vl-max' },
+          ],
+        }),
+      );
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    const localBase = `http://127.0.0.1:${port}/v1`;
+    try {
+      const listed = await listServiceModels({ service: 'llm', baseUrl: localBase, apiKey: fakeLlmKey });
+      assert.equal(listed.ok, true);
+      assert.deepEqual(listed.models, ['qwen-max', 'qwen-vl-max']);
+      assert.equal(listed.total, 6);
+      assert.equal(listed.matched, 2);
+      assert.equal(listed.filtered, true);
+      assert.equal(listed.keySource, 'typed');
+      assert.ok(!JSON.stringify(listed).includes(fakeLlmKey), '成功结果不能带 Key');
+
+      const embedding = await listServiceModels({
+        service: 'embedding',
+        baseUrl: localBase,
+        apiKey: fakeLlmKey,
+      });
+      assert.deepEqual(embedding.models, ['text-embedding-v3', 'bge-m3']);
+
+      const asr = await listServiceModels({ service: 'asr', baseUrl: localBase, apiKey: fakeLlmKey });
+      assert.deepEqual(asr.models, ['qwen3-asr-flash-realtime']);
+
+      const vision = await listServiceModels({ service: 'vision', baseUrl: localBase, apiKey: fakeLlmKey });
+      assert.equal(vision.models[0], 'qwen-vl-max');
+
+      const badKey = await listServiceModels({ service: 'llm', baseUrl: localBase, apiKey: 'wrong-key' });
+      assert.equal(badKey.ok, false);
+      assert.equal(badKey.statusCode, 401);
+
+      const noModels = await listServiceModels({
+        service: 'llm',
+        baseUrl: `${localBase}/nope`,
+        apiKey: fakeLlmKey,
+      });
+      assert.equal(noModels.ok, false);
+      assert.equal(noModels.statusCode, 404);
+    } finally {
+      server.close();
+    }
+
+    // 旧安装可能仍指向被移除的内置预设，当前连接和原有自定义快照应继续可用。
+    const { applyModelPreset, listModelPresets, modelPresetsPath, saveModelPreset } =
+      await import('../src/main/model-presets.mjs');
+    saveConfig({
+      llm: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'existing-model', apiKey: fakeLlmKey },
+      modelPresets: { activeId: 'aliyun' },
+    });
+    fs.writeFileSync(modelPresetsPath(), JSON.stringify({
+      activeId: 'aliyun',
+      items: [{ id: 'custom', name: '自定义', values: { llm: { model: 'previous-custom-model' } } }],
+    }));
+    resetConfigCache();
+    assert.equal(listModelPresets().activeId, 'custom');
+    assert.ok(!listModelPresets().items.some((item) => item.id === 'aliyun'));
+    assert.equal(publicConfig().modelPresets.activeId, 'custom');
+    assert.equal(getConfig().llm.model, 'existing-model');
+    assert.equal(getConfig().llm.apiKey, fakeLlmKey);
+    assert.throws(() => applyModelPreset('aliyun'), /未找到/);
+    assert.throws(() => saveModelPreset({ id: 'aliyun' }), /已移除/);
+    const { id: savedPreset } = saveModelPreset({ name: '当前连接' });
+    applyModelPreset(savedPreset);
+    assert.ok(!listModelPresets().items.some((item) => item.id === 'aliyun'));
+    applyModelPreset('custom');
+    assert.equal(getConfig().llm.model, 'previous-custom-model');
+
     console.log(
       'SECURITY_TEST_OK',
       JSON.stringify({
@@ -274,6 +421,7 @@ app.whenReady().then(async () => {
         sanitizedExportSafe: true,
         sanitizedImportSafe: true,
         preReadySecretRecovered: true,
+        modelListNoKeyLeak: true,
       }),
     );
   } catch (error) {

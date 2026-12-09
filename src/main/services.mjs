@@ -2,16 +2,18 @@ import net from 'node:net';
 import { getConfig } from './config.mjs';
 import { describeServiceError } from '../shared/service-errors.mjs';
 import {
-  buildRealtimeAsrUrl,
   isRealtimeAsrConfig,
-  parseRealtimeServerEvent,
+  resolveAsrProtocol,
   validateRealtimeAsrSetup,
 } from '../shared/asr-protocol.mjs';
+import { createRealtimeAsrAdapter } from './realtime-asr-adapters.mjs';
 import {
   assertCredentialOrigin,
   validateEndpoint,
 } from '../shared/network-policy.mjs';
 import { readTextLimited, requestSignal } from '../shared/request-utils.mjs';
+import { parseEnvKeyInput } from '../shared/model-presets.mjs';
+import { filterModelsByPurpose } from '../shared/service-providers.mjs';
 
 const DEFAULT_TIMEOUT_MS = 1800;
 const VERIFY_TIMEOUT_MS = 8000;
@@ -191,6 +193,197 @@ function buildLlmModelsUrl(baseUrl) {
   return `${base}/v1/models`;
 }
 
+const MODEL_SERVICE_MAP = {
+  llm: { section: 'llm', key: 'apiKey', originKey: 'apiKeyOrigin', purpose: 'llm', label: 'LLM' },
+  asr: { section: 'asr', key: 'apiKey', originKey: 'apiKeyOrigin', purpose: 'asr', label: '语音识别' },
+  vision: {
+    section: 'vision',
+    key: 'apiKey',
+    originKey: 'apiKeyOrigin',
+    purpose: 'vision',
+    label: '视觉模型',
+  },
+  embedding: {
+    section: 'knowledge',
+    key: 'embeddingApiKey',
+    originKey: 'embeddingApiKeyOrigin',
+    purpose: 'embedding',
+    label: '向量服务',
+  },
+};
+
+/** ASR 的地址可能是完整转写端点，也可能是兼容模式的 Base URL */
+function buildModelsUrl(service, rawUrl) {
+  if (service === 'asr') {
+    const url = new URL(String(rawUrl || '').trim());
+    if (/\/audio\/transcriptions$/i.test(url.pathname || '')) {
+      return `${url.origin}${url.pathname.replace(/\/audio\/transcriptions$/i, '/models')}`;
+    }
+  }
+  return buildLlmModelsUrl(rawUrl);
+}
+
+/**
+ * 拉取某个服务当前可用的模型列表（用户点「获取可用模型」时调用）。
+ *
+ * 地址与 Key 都可以来自还没保存的表单：
+ *   - 填了明文 Key → 用它；
+ *   - 填了环境变量名 → 从本机环境变量读；
+ *   - 留空 → 用已保存的 Key（环境变量引用也在配置里解析好了）。
+ * 已保存的 Key 绑定在原来的地址上：要发到别的地址时先返回 needsConfirm，
+ * 由界面确认后再带 confirmed=true 重试（保存时的来源绑定保护不受影响）。
+ * 返回值里只有模型名与状态，绝不回传 Key。
+ */
+export async function listServiceModels({
+  service = 'llm',
+  baseUrl = '',
+  apiKey = '',
+  confirmed = false,
+} = {}) {
+  const target = MODEL_SERVICE_MAP[service];
+  if (!target) return { ok: false, error: '未知的服务类型' };
+  const config = getConfig();
+  const localOnly = config.network?.localOnly === true;
+  const timeoutMs = config.network?.requestTimeoutMs;
+  const section = config[target.section] || {};
+
+  let rawBaseUrl = String(baseUrl || '').trim();
+  if (!rawBaseUrl && service === 'vision') rawBaseUrl = String(config.llm?.baseUrl || '').trim();
+  if (!rawBaseUrl) return { ok: false, error: `${target.label}地址为空` };
+
+  let endpoint;
+  let modelsUrl;
+  let allowWebSocketOrigin = false;
+  try {
+    endpoint = validateEndpoint(rawBaseUrl, { localOnly, allowWebSocket: service === 'asr', label: target.label });
+    if (endpoint.protocol === 'ws:' || endpoint.protocol === 'wss:') {
+      if (endpoint.hostname === 'api.openai.com' && endpoint.pathname === '/v1/realtime') {
+        rawBaseUrl = `https://${endpoint.host}/v1`;
+      } else if (endpoint.hostname === 'dashscope.aliyuncs.com' && endpoint.pathname === '/api-ws/v1/realtime') {
+        rawBaseUrl = `https://${endpoint.host}/compatible-mode/v1`;
+      } else {
+        return { ok: false, error: '该实时语音接口不提供模型列表，请手动填写模型名' };
+      }
+      endpoint = validateEndpoint(rawBaseUrl, { localOnly, label: target.label });
+      allowWebSocketOrigin = true;
+    }
+    modelsUrl = buildModelsUrl(service, rawBaseUrl);
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+  const origin = endpoint.origin;
+
+  const typed = String(apiKey || '').trim();
+  let key = '';
+  let keyOrigin = '';
+  let keySource = 'none';
+  if (typed) {
+    const envName = parseEnvKeyInput(typed);
+    if (envName) {
+      key = String(process.env[envName] || '').trim();
+      if (!key) return { ok: false, error: `未找到环境变量 ${envName}` };
+      keySource = 'env';
+    } else {
+      key = typed;
+      keySource = 'typed';
+    }
+  } else {
+    const reuseLlm =
+      (service === 'vision' && section.reuseLlmKey) ||
+      (service === 'embedding' && section.embeddingReuseLlmKey);
+    const source = reuseLlm && !String(section[target.key] || '').trim() ? config.llm : section;
+    const sourceKey = reuseLlm && source === config.llm ? 'apiKey' : target.key;
+    const sourceOrigin = reuseLlm && source === config.llm ? 'apiKeyOrigin' : target.originKey;
+    key = String(source?.[sourceKey] || '').trim();
+    keyOrigin = String(source?.[sourceOrigin] || '').trim();
+    keySource = key ? 'saved' : 'none';
+  }
+
+  if (key && keySource === 'saved' && keyOrigin && !confirmed) {
+    try {
+      assertCredentialOrigin({ apiKey: key, apiKeyOrigin: keyOrigin, endpoint, allowWebSocket: allowWebSocketOrigin, label: target.label });
+    } catch {
+      return {
+        ok: false,
+        needsConfirm: true,
+        endpoint: origin,
+        keyOrigin,
+        error: `这会把已保存的 API Key 发送到 ${origin}（它当前绑定在 ${keyOrigin}）`,
+      };
+    }
+  }
+
+  let probe;
+  try {
+    probe = await fetchEndpointProbe(modelsUrl, {
+      localOnly,
+      label: target.label,
+      apiKey: key,
+      apiKeyOrigin: '',
+      timeoutMs,
+      enforceOrigin: false,
+    });
+  } catch (error) {
+    const friendly = describeServiceError(service, error, { url: origin });
+    return { ok: false, error: friendly.message, hint: friendly.hint };
+  }
+
+  const { response, body } = probe;
+  if (response.status === 401 || response.status === 403) {
+    return {
+      ok: false,
+      statusCode: response.status,
+      error: `${target.label} API Key 无效或没有权限（HTTP ${response.status}）`,
+    };
+  }
+  if (response.status === 404 || response.status === 405) {
+    return {
+      ok: false,
+      statusCode: response.status,
+      error: `${target.label}接口没有提供 /models，请手动填写模型名`,
+    };
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      statusCode: response.status,
+      error: `${target.label}接口返回 HTTP ${response.status}`,
+    };
+  }
+
+  let ids = [];
+  try {
+    const json = JSON.parse(body || '{}');
+    const rows = Array.isArray(json?.data)
+      ? json.data
+      : Array.isArray(json?.models)
+        ? json.models
+        : [];
+    ids = rows
+      .map((item) => String(item?.id || item?.name || item || '').trim())
+      .filter(Boolean);
+  } catch {
+    ids = [];
+  }
+  if (!ids.length) {
+    return { ok: false, error: `${target.label}接口没有返回模型列表，请手动填写模型名` };
+  }
+
+  const result = filterModelsByPurpose(ids, target.purpose);
+  return {
+    ok: true,
+    service,
+    purpose: target.purpose,
+    endpoint: origin,
+    models: result.models,
+    total: result.total,
+    matched: result.matched,
+    filtered: result.filtered,
+    truncated: result.truncated,
+    keySource,
+  };
+}
+
 function buildAsrVerifyUrls(rawUrl) {
   const url = new URL(String(rawUrl || '').trim());
   const pathName = url.pathname || '';
@@ -209,9 +402,12 @@ function buildAsrVerifyUrls(rawUrl) {
   ];
 }
 
-async function fetchEndpointProbe(targetUrl, { localOnly, label, apiKey, apiKeyOrigin, timeoutMs }) {
+async function fetchEndpointProbe(
+  targetUrl,
+  { localOnly, label, apiKey, apiKeyOrigin, timeoutMs, enforceOrigin = true },
+) {
   const parsed = validateEndpoint(targetUrl, { localOnly, label });
-  if (apiKey) {
+  if (apiKey && enforceOrigin) {
     assertCredentialOrigin({ apiKey, apiKeyOrigin, endpoint: parsed, label });
   }
   const headers = { accept: 'application/json, text/plain, */*' };
@@ -386,7 +582,8 @@ export async function verifyLlmService(config = getConfig()) {
 }
 
 async function probeRealtimeAsrService(config, { localOnly, apiKey, apiKeyOrigin, timeoutMs }) {
-  const setup = validateRealtimeAsrSetup({ ...config.asr, apiKey });
+  const asr = { ...(config.asr || {}), apiKey: apiKey || config.asr?.apiKey || '' };
+  const setup = validateRealtimeAsrSetup(asr);
   if (!setup.ok) {
     return {
       service: 'asr',
@@ -402,40 +599,80 @@ async function probeRealtimeAsrService(config, { localOnly, apiKey, apiKeyOrigin
       hint: setup.hint,
     };
   }
-  const wsUrl = setup.wsUrl || buildRealtimeAsrUrl(config.asr.url, config.asr.model);
-  const parsed = validateEndpoint(wsUrl, {
-    localOnly,
-    allowWebSocket: true,
-    label: 'ASR',
-  });
-  if (apiKey) {
-    assertCredentialOrigin({
-      apiKey,
-      apiKeyOrigin,
-      endpoint: parsed,
+
+  const protocol = setup.protocol || resolveAsrProtocol(asr);
+  let adapter;
+  try {
+    adapter = createRealtimeAsrAdapter({
+      protocol,
+      asr,
+      sampleRate: Number(config.audio?.sampleRate) || 16000,
+      baseWsUrl: setup.wsUrl || '',
+    });
+  } catch (error) {
+    return buildHttpErrorResult('asr', String(config.asr?.url || ''), 0, 0, error.message);
+  }
+
+  let parsed;
+  try {
+    parsed = validateEndpoint(adapter.wsUrl, {
+      localOnly,
       allowWebSocket: true,
       label: 'ASR',
     });
+    if (apiKey) {
+      assertCredentialOrigin({
+        apiKey,
+        apiKeyOrigin,
+        endpoint: parsed,
+        allowWebSocket: true,
+        label: 'ASR',
+      });
+    }
+  } catch (error) {
+    adapter.dispose?.();
+    return {
+      service: 'asr',
+      ok: false,
+      state: 'down',
+      verified: false,
+      reachability: 'config',
+      statusCode: 0,
+      endpoint: String(config.asr?.url || ''),
+      latencyMs: 0,
+      checkedAt: new Date().toISOString(),
+      error: error.message,
+      hint: '请检查地址格式、本机回环策略或重新填写与当前地址匹配的 API Key。',
+    };
   }
-  const headers = { 'OpenAI-Beta': 'realtime=v1' };
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
   const started = Date.now();
   return new Promise((resolve) => {
     let settled = false;
     let ws = null;
     let lastWsError = '';
+    const io = {
+      sendJson(payload) {
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+      },
+      sendBinary(buffer) {
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(buffer);
+      },
+    };
     const finish = (result) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       try {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'session.finish' }));
-        }
+        if (ws && ws.readyState === WebSocket.OPEN) adapter.finish?.(io);
         ws?.close();
       } catch {
         /* ignore close errors */
+      }
+      try {
+        adapter.dispose?.();
+      } catch {
+        /* ignore dispose errors */
       }
       resolve(result);
     };
@@ -447,42 +684,54 @@ async function probeRealtimeAsrService(config, { localOnly, apiKey, apiKeyOrigin
     }, Math.min(VERIFY_TIMEOUT_MS, Number(timeoutMs) || VERIFY_TIMEOUT_MS));
 
     try {
-      ws = new WebSocket(parsed.toString(), { headers });
+      ws = new WebSocket(parsed.toString(), { headers: adapter.headers || {} });
+      ws.binaryType = 'arraybuffer';
     } catch (error) {
       finish(buildHttpErrorResult('asr', parsed.origin, 0, 0, error.message));
       return;
     }
 
-    ws.addEventListener('message', (event) => {
+    ws.addEventListener('open', () => {
       try {
-        const parsedEvent = parseRealtimeServerEvent(event.data);
-        if (parsedEvent.kind === 'session-created' || parsedEvent.kind === 'session-updated') {
-          finish({
-            service: 'asr',
-            ok: true,
-            state: 'up',
-            verified: true,
-            reachability: 'websocket',
-            statusCode: 101,
-            endpoint: parsed.origin,
-            latencyMs: Date.now() - started,
-            checkedAt: new Date().toISOString(),
-          });
-          return;
-        }
-        if (parsedEvent.kind === 'error') {
-          finish(
-            buildHttpErrorResult(
-              'asr',
-              parsed.origin,
-              Date.now() - started,
-              0,
-              parsedEvent.message || 'ASR Realtime 鉴权或模型校验失败',
-            ),
-          );
-        }
+        adapter.onOpen?.(io);
       } catch (error) {
         finish(buildHttpErrorResult('asr', parsed.origin, Date.now() - started, 0, error.message));
+      }
+    });
+
+    ws.addEventListener('message', (event) => {
+      let evt;
+      try {
+        evt = adapter.parseEvent(event.data);
+      } catch (error) {
+        finish(buildHttpErrorResult('asr', parsed.origin, Date.now() - started, 0, error.message));
+        return;
+      }
+      if (!evt) return;
+      if (evt.kind === 'ready' || evt.kind === 'partial' || evt.kind === 'completed') {
+        finish({
+          service: 'asr',
+          ok: true,
+          state: 'up',
+          verified: true,
+          reachability: 'websocket',
+          statusCode: 101,
+          endpoint: parsed.origin,
+          latencyMs: Date.now() - started,
+          checkedAt: new Date().toISOString(),
+        });
+        return;
+      }
+      if (evt.kind === 'error' || evt.kind === 'failed') {
+        finish(
+          buildHttpErrorResult(
+            'asr',
+            parsed.origin,
+            Date.now() - started,
+            0,
+            evt.message || 'ASR Realtime 鉴权或模型校验失败',
+          ),
+        );
       }
     });
 

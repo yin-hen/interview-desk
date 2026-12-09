@@ -170,6 +170,7 @@ export async function runTestMode({
   ensureAudioWindow,
   setAudioActive,
   getState,
+  pushState,
   captureScreenshot,
   answerScreenshot,
   ask,
@@ -191,7 +192,7 @@ export async function runTestMode({
     let exitCode = 0;
     try {
       const { runStartupUiTest } = await import('../../scripts/startup-ui-test.mjs');
-      const result = await runStartupUiTest({ app, mainWindow, getWorkspaceWindow });
+      const result = await runStartupUiTest({ app, mainWindow, getWorkspaceWindow, pushState });
       console.log('STARTUP_UI_TEST_OK', JSON.stringify(result));
     } catch (error) {
       console.error('STARTUP_UI_TEST_FAIL', error.stack || error.message);
