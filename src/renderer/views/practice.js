@@ -39,9 +39,70 @@ export function openPractice(container, ctx, session, opener) {
   const references = [];
   let busy = false;
   let generation = 0;
+  let confirmDialogEl = null;
+
+  function hasProgress() {
+    if (attempts.some(Boolean)) return true;
+    if (recording || recordingDraft) return true;
+    if (!preparing && !reviewing) {
+      const draft = body.querySelector('textarea')?.value?.trim();
+      if (draft) return true;
+    }
+    return false;
+  }
+
+  function requestClose() {
+    if (signal.aborted) return;
+    if (!hasProgress()) {
+      close();
+      return;
+    }
+    if (confirmDialogEl) return;
+    const sub = document.createElement('dialog');
+    sub.className = 'practice-dialog practice-confirm';
+    sub.setAttribute('role', 'alertdialog');
+    sub.innerHTML = `
+      <header><h3>退出模拟面试？</h3></header>
+      <div class="practice-content">
+        <p>本次练习的回答、录音和反馈将在退出时清除，无法恢复。${reviewing ? '如需保留，可先点「导出练习记录」。' : ''}</p>
+        <footer>
+          <button class="ws-btn" type="button" data-confirm="stay">继续练习</button>
+          <button class="ws-btn danger" type="button" data-confirm="leave">退出并清除</button>
+        </footer>
+      </div>`;
+    const cleanupSub = () => {
+      if (confirmDialogEl === sub) confirmDialogEl = null;
+      if (sub.open) sub.close();
+      sub.remove();
+    };
+    sub.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      cleanupSub();
+    });
+    sub.addEventListener('click', (event) => {
+      const choice = event.target.closest('[data-confirm]')?.dataset.confirm;
+      if (choice === 'stay') {
+        cleanupSub();
+        return;
+      }
+      if (choice === 'leave') {
+        cleanupSub();
+        close();
+      }
+    });
+    confirmDialogEl = sub;
+    dialog.append(sub);
+    sub.showModal();
+    sub.querySelector('[data-confirm="stay"]')?.focus();
+  }
 
   function close() {
     if (signal.aborted) return;
+    if (confirmDialogEl) {
+      if (confirmDialogEl.open) confirmDialogEl.close();
+      confirmDialogEl.remove();
+      confirmDialogEl = null;
+    }
     lifetime.abort();
     stopAudioPlayback();
     attempts = [];
@@ -426,15 +487,20 @@ export function openPractice(container, ctx, session, opener) {
     }
   }
 
-  dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
+  dialog.addEventListener('cancel', (event) => {
+    if (event.target !== dialog) return;
+    event.preventDefault();
+    requestClose();
+  });
   body.addEventListener('input', () => {
     if (preparing) syncMaterialControls();
     else if (!reviewing) syncAnswerControls();
   });
   dialog.addEventListener('click', (event) => {
+    if (confirmDialogEl && confirmDialogEl.contains(event.target)) return;
     const button = event.target.closest('[data-practice]');
     const action = button?.dataset.practice;
-    if (action === 'close') { close(); return; }
+    if (action === 'close') { requestClose(); return; }
     if (busy) return;
     if (preparing) {
       if (action === 'generate') void generate();

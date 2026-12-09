@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { createLogger } from './logger.mjs';
 import { getConfig } from './config.mjs';
+import { listModelPresetAsrCandidates, resolveModelPresetAsr } from './model-presets.mjs';
 import { transcribePcm } from './asr.mjs';
 import { createRealtimeAsrManager } from './realtime-asr.mjs';
 import {
@@ -41,6 +42,24 @@ export function resolveTranscribeEngine({ profileId = '', config = getConfig() }
       label: engineLabel(asr),
     };
   }
+  if (id.startsWith('preset:')) {
+    const presetId = id.slice('preset:'.length);
+    const preset = resolveModelPresetAsr(presetId);
+    if (!preset) throw new Error('未找到指定的模型预设或该预设未配置语音识别');
+    const asr = { ...config.asr, ...preset.asr };
+    const protocol = resolveAsrProtocol(asr);
+    const name = preset.name || presetId;
+    const kind = isRealtimeProtocol(protocol) ? asrProtocolShortLabel(protocol) : 'Whisper HTTP';
+    const model = asr.model || '未填模型';
+    return {
+      kind: 'preset',
+      profileId: id,
+      name,
+      asr,
+      protocol,
+      label: name.includes(kind.split(' ')[0]) ? `${name} · ${model}` : `${name} · ${kind} · ${model}`,
+    };
+  }
   const profile = (config.serviceProfiles?.items || []).find((item) => item.id === id);
   if (!profile) throw new Error('未找到指定的服务配置档');
   if (!profile.asr || typeof profile.asr !== 'object') throw new Error('该配置档未包含语音识别设置');
@@ -71,6 +90,24 @@ export function describeTranscribeEngines(config = getConfig()) {
     });
   } catch {
     /* ignore */
+  }
+  try {
+    for (const preset of listModelPresetAsrCandidates()) {
+      try {
+        const id = `preset:${preset.id}`;
+        const engine = resolveTranscribeEngine({ profileId: id, config });
+        engines.push({
+          id,
+          label: engine.label,
+          protocol: engine.protocol,
+          model: engine.asr.model || '',
+        });
+      } catch {
+        /* skip broken preset */
+      }
+    }
+  } catch {
+    /* ignore preset read error */
   }
   for (const profile of config.serviceProfiles?.items || []) {
     try {

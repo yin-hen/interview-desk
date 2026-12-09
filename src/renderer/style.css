@@ -253,7 +253,14 @@ html, body {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 20%, transparent);
 }
 
-.controls { -webkit-app-region: no-drag; display: flex; gap: 3px; }
+.controls { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 3px; }
+.titlebar-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--line);
+  flex-shrink: 0;
+}
 .icon {
   border: 1px solid transparent;
   background: transparent;
@@ -1939,6 +1946,47 @@ a:focus-visible,
 
 /* ============ 应用内确认框（替换原生 confirm） ============ */
 .confirm-card { max-width: 360px; }
+.confirm-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--body);
+  cursor: pointer;
+}
+.confirm-check[hidden] { display: none; }
+.confirm-check input { width: auto; accent-color: var(--primary); }
+
+.settings-advanced {
+  margin-top: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  padding: 6px 10px;
+}
+.settings-advanced > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  user-select: none;
+  list-style: none;
+}
+.settings-advanced > summary::-webkit-details-marker { display: none; }
+.settings-advanced > summary::before {
+  content: '▸ ';
+  display: inline-block;
+  margin-right: 4px;
+}
+.settings-advanced[open] > summary::before { content: '▾ '; }
+.settings-advanced-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .confirm-message {
   margin: 0;
   font-size: 12.5px;

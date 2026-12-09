@@ -572,3 +572,29 @@ export function deleteModelPreset(id) {
   return { ok: true, id: presetId };
 }
 
+export function resolveModelPresetAsr(id) {
+  const presetId = String(id || '').trim();
+  if (!presetId) return null;
+  const { store } = readStore();
+  const resolved = resolvePreset(store, presetId);
+  if (!resolved?.values?.asr || typeof resolved.values.asr !== 'object') return null;
+  const asrValues = resolved.values.asr;
+  if (!String(asrValues.url || '').trim()) return null;
+  const consent = envConsentOf(store, presetId);
+  const { values } = applyEnvConsentToValues({ asr: asrValues }, consent);
+  const asr = { ...(values.asr || asrValues) };
+  if (resolved.secrets?.asr) asr.apiKey = resolved.secrets.asr;
+  return { id: resolved.id, name: resolved.name, asr };
+}
+
+export function listModelPresetAsrCandidates() {
+  const { items } = listModelPresets();
+  const out = [];
+  for (const item of items) {
+    if (!item?.id || !item?.values?.asr?.url) continue;
+    const resolved = resolveModelPresetAsr(item.id);
+    if (resolved) out.push(resolved);
+  }
+  return out;
+}
+

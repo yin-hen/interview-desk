@@ -706,7 +706,6 @@ check('history, region memory and service controls are wired end to end', () => 
     'btnEnsureAsr',
     'btnClearRegions',
     'captureSaveScreenshots',
-    'captureUploadAnswerScreenshots',
     'captureRememberRegion',
     'historyEnabled',
     'asrAutoStartLocal',
@@ -722,7 +721,7 @@ check('history, region memory and service controls are wired end to end', () => 
     assert.ok(html.includes(`id="${id}"`), `missing control ${id}`);
   }
   for (const wiring of [
-    "btnHistory').onclick = openHistory",
+    "window.api.openWorkspace('history')",
     "btnCloseHistory').onclick = closeHistory",
     "btnClearHistory').onclick = clearHistoryFromUi",
     "btnCheckServices').onclick",
@@ -1150,8 +1149,6 @@ check('Tier 2 quality & reuse controls and IPC channels stay wired', () => {
     'id="candidateJd"',
     'id="btnVerifyServices"',
     'id="btnLocalPreset"',
-    'id="serviceProfileSelect"',
-    'id="btnSaveServiceProfile"',
     'id="historySearch"',
     'id="btnExportHistory"',
     'id="btnLoadHistoryContext"',
@@ -1164,8 +1161,6 @@ check('Tier 2 quality & reuse controls and IPC channels stay wired', () => {
   for (const token of [
     'verifyServicesFromUi',
     'applyLocalServicePreset',
-    'saveServiceProfile',
-    'applyServiceProfile',
     'toggleHistoryStar',
     'exportHistoryMarkdown',
     'loadHistoryContext',
@@ -3451,7 +3446,6 @@ await check('overlay keeps interviewer controls in the composer and panels are r
   const html = fs.readFileSync(path.join(root, 'src', 'renderer', 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(root, 'src', 'renderer', 'style.css'), 'utf8');
   const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'app.js'), 'utf8');
-  const meetingCss = fs.readFileSync(path.join(root, 'src', 'renderer', 'views', 'meeting.css'), 'utf8');
 
   const composer = html.slice(html.indexOf('<footer class="composer">'));
   const barStart = html.indexOf('id="captureBar"');
@@ -3467,9 +3461,6 @@ await check('overlay keeps interviewer controls in the composer and panels are r
   assert.ok(html.indexOf('id="audioChannels"') > html.indexOf('<footer class="composer">'));
   assert.ok(html.indexOf('section class="meter"') > html.indexOf('<footer class="composer">'));
   assert.ok(css.includes('border-top: 1px solid var(--line-soft);'));
-  const mountMeeting = app.slice(app.indexOf('mountMeeting(container)'), app.indexOf('mountMeeting(container)') + 700);
-  assert.ok(mountMeeting.indexOf('footer.composer') < mountMeeting.indexOf('section.meter'));
-  assert.ok(mountMeeting.indexOf('section.meter') < mountMeeting.indexOf('els.audioChannels'));
   // 底部操作栏可以换行，输入框不会被挤没
   assert.ok(css.includes('flex-wrap: wrap;'));
   assert.ok(css.includes('.composer-input'));
@@ -3488,11 +3479,9 @@ await check('overlay keeps interviewer controls in the composer and panels are r
   assert.ok(css.includes('flex: 1 1 0;'));
   assert.ok(app.includes("transcript.style.maxHeight = 'none';"));
 
-  // 收音模式栏在悬浮窗与面试会议页都整条隐藏（按钮已挪走，不再需要手动门控例外）
+  // 收音模式栏在悬浮窗整条隐藏（按钮已挪走，不再需要手动门控例外）
   assert.ok(css.includes('body.overlay-lite .capture-bar { display: none; }'));
   assert.ok(!css.includes('body.overlay-lite.capture-manual .capture-bar'));
-  assert.ok(meetingCss.includes('.ws-view-meeting .capture-bar { display: none; }'));
-  assert.ok(!meetingCss.includes('body.capture-manual .ws-view-meeting .capture-bar'));
 });
 
 await check('minimal window keeps only question, answer and the audio button', () => {
@@ -3542,27 +3531,28 @@ await check('minimal window keeps only question, answer and the audio button', (
   assert.ok(win.includes('const MIN_HEIGHT = 300;'));
 });
 
-await check('workspace history page lists sessions and replays them into the meeting view', () => {
+await check('workspace history page lists sessions and continues interviews in overlay', () => {
   const view = fs.readFileSync(path.join(root, 'src', 'renderer', 'views', 'history.js'), 'utf8');
   const viewCss = fs.readFileSync(path.join(root, 'src', 'renderer', 'views', 'history.css'), 'utf8');
   const nav = fs.readFileSync(path.join(root, 'src', 'renderer', 'workspace', 'nav.js'), 'utf8');
   const history = fs.readFileSync(path.join(root, 'src', 'main', 'history.mjs'), 'utf8');
   const main = fs.readFileSync(path.join(root, 'src', 'main', 'index.mjs'), 'utf8');
 
-  // 导航与标题：历史页改成场次记录
+  // 导航与标题：历史页改成场次记录，已移除冗余的「面试会议」页
   assert.ok(nav.includes("title: '场次记录'"));
+  assert.ok(!nav.includes("id: 'meeting'"));
   assert.ok(view.includes("title: '场次记录'"));
-  // 页面自包含：不再搬用悬浮窗的历史弹窗，按场次列出、可展开、可一键回放
+  // 页面自包含：不再搬用悬浮窗的历史弹窗，按场次列出、可展开、可继续面试
   assert.ok(!view.includes('mountHistory'));
   assert.ok(view.includes('class="sr-item'));
   assert.ok(view.includes('data-act="replay"'));
-  assert.ok(view.includes('回放到面试会议'));
+  assert.ok(view.includes('继续这场面试'));
   assert.ok(view.includes('switchInterviewSession'));
-  assert.ok(view.includes("ctx.navigate('meeting')"));
+  assert.ok(view.includes('ctx.openOverlay()'));
   assert.ok(view.includes('full: true'));
   assert.ok(view.includes('sessionId, limit: MAX_ENTRIES'));
   assert.ok(view.includes('bridge.confirm'));
-  assert.ok(view.includes('正在收音，请先停止收音再回放'));
+  assert.ok(view.includes('正在收音，请先停止收音再切换场次'));
   assert.ok(viewCss.includes('.ws-view-history .sr-item'));
   // 展开体里的「录音与转写」「问答记录」是小节，默认收起
   assert.ok(view.includes('sections: new Set()'));
@@ -4187,6 +4177,33 @@ await check('历史题目重答标记与说明框关闭状态', () => {
   assert.ok(css.includes('.qitem .meta.reask'));
   assert.ok(!dismissible.includes("querySelectorAll('[data-note-id][hidden]')"));
   assert.ok(dismissible.includes('Boolean(dismissed[box.dataset.noteId])'));
+});
+await check('体验优化：本机 Ollama 检查、练习防误退、报错直达模型配置与场次删除联动', () => {
+  const home = srcText('../src/renderer/views/home.js');
+  const practice = srcText('../src/renderer/views/practice.js');
+  const app = srcText('../src/renderer/app.js');
+  const history = srcText('../src/renderer/views/history.js');
+  const html = srcText('../src/renderer/index.html');
+  assert.ok(home.includes('function isLoopbackUrl') && !home.includes('window.confirm'));
+  assert.ok(practice.includes('function requestClose()') && practice.includes('practice-confirm'));
+  assert.ok(app.includes("window.api.openWorkspace('models')"));
+  assert.ok(app.includes('returnDetails') && html.includes('id="confirmCheckRow"'));
+  assert.ok(history.includes('id="srCancelTranscribe"') && history.includes('cancelRecordingTranscribe'));
+  assert.ok(history.includes('alsoDeleteRecordings') && history.includes("renderSection(session, 'stats'"));
+  assert.ok(html.includes('class="settings-advanced"'));
+});
+await check('结构精简：合并服务配置档、移除面试会议页与截屏上传 UI、悬浮窗历史直达工作台', () => {
+  const html = srcText('../src/renderer/index.html');
+  const nav = srcText('../src/renderer/workspace/nav.js');
+  const app = srcText('../src/renderer/app.js');
+  const transcribe = srcText('../src/main/recording-transcribe.mjs');
+  const presets = srcText('../src/main/model-presets.mjs');
+  assert.ok(!html.includes('id="serviceProfileSelect"') && !html.includes('id="btnSaveServiceProfile"'));
+  assert.ok(presets.includes('export function resolveModelPresetAsr') && transcribe.includes("id.startsWith('preset:')"));
+  assert.ok(!nav.includes("id: 'meeting'") && !fs.existsSync(path.join(root, 'src/renderer/views/meeting.js')));
+  assert.ok(!app.includes('mountMeeting(') && !app.includes('mountHistory('));
+  assert.ok(app.includes("window.api.openWorkspace('history')"));
+  assert.ok(!html.includes('id="captureUploadAnswerScreenshots"') && !html.includes('id="uploadMode"'));
 });
 
 const failed = checks.filter((item) => !item.ok);

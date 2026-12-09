@@ -148,3 +148,39 @@
 /* 说明框右上角的关闭按钮需要留出位置 */
 .ws-view-bank .bank-what.note-box,
 .ws-view-bank .bank-intro.note-box { padding-right: 30px; }
+
+.ws-view-bank #qaSearchInput {
+  max-width: 440px;
+}
+.ws-view-bank .knowledge-row {
+  align-items: flex-start;
+}
+.ws-view-bank .qa-row-toggle {
+  cursor: pointer;
+}
+.ws-view-bank .qa-row-toggle:hover .knowledge-row-title {
+  color: var(--primary);
+}
+.ws-view-bank .knowledge-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+.ws-view-bank .qa-answer-full {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line-soft);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--body);
+  white-space: normal;
+  word-break: break-word;
+}
+.ws-view-bank .qa-answer-full p { margin: 0 0 6px; }
+.ws-view-bank .qa-answer-full p:last-child { margin-bottom: 0; }
+.ws-view-bank .qa-answer-full ul,
+.ws-view-bank .qa-answer-full ol { margin: 4px 0; padding-left: 18px; }

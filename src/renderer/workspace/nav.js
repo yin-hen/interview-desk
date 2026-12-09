@@ -10,16 +10,9 @@ export const NAV_ITEMS = [
     load: () => import('../views/home.js'),
   },
   {
-    id: 'meeting',
-    title: '面试会议',
-    desc: '实时转写与答案的大屏镜像；面试时仍建议用悬浮窗',
-    icon: '<path d="M9 3h6v11a3 3 0 0 1-6 0z" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7" />',
-    load: () => import('../views/meeting.js'),
-  },
-  {
     id: 'history',
     title: '场次记录',
-    desc: '按面试场次复盘问答与录音，一键回放到面试会议',
+    desc: '按面试场次复盘问答与录音，支持继续面试与模拟练习',
     icon: '<path d="M4 12a8 8 0 1 0 2.6-5.9" /><path d="M4 4v4h4" /><path d="M12 8v4l3 2" />',
     load: () => import('../views/history.js'),
   },

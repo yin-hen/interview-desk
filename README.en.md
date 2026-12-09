@@ -25,7 +25,7 @@ Install and start Ollama for Windows, then download Qwen 3.5 4B in PowerShell. [
 ollama pull qwen3.5:4b
 ```
 
-Open the **模型配置** (Model configuration) page in the workspace sidebar and fill in the **LLM 连接** (LLM connection) section. Change the answer mode on the workspace home page or in the overlay’s **面试设置** (Interview settings). The answer template and system prompt are under **Settings → 模型与简历** (Models and Résumé).
+Open the **模型配置** (Model configuration) page in the workspace sidebar and fill in the **LLM 连接** (LLM connection) section. Change the answer mode on the workspace home page or in the overlay’s **面试设置** (Interview settings). The answer template and system prompt are under **Settings → 回答与画像** (Answers and Profile).
 
 | Field | Recommended value |
 | --- | --- |
@@ -64,6 +64,8 @@ In **模型配置 → 向量连接** (Vector connection), click **填入 Ollama 
 
 ## Features
 
+- **Mock interview.** On the workspace **场次记录** (Sessions) page, click **根据资料出题** (Generate from materials) to pick up to 3 question-bank documents (résumé, project notes, job description) and optionally paste text; the configured LLM generates 5 questions, each with the supporting quote from the material. You can also click **模拟练习** (Mock practice) next to a session to replay the questions asked in that interview. Mock interviews are available in the workspace window only.
+- **Mock interview answers and review.** Answer by recording (up to 90 seconds per question; the button shows the remaining time and recording stops automatically at the limit) or by typing. Recordings are transcribed by the configured speech service, and when an answer already exists you choose between **采用新录音和转写** (Use the new recording) and **保留当前回答** (Keep the current answer). The review page lets you switch questions, read the source quote and the question-bank reference, play the current and previous recordings, generate feedback per question or for all questions at once (only suggestions that quote your answer verbatim are kept), retry a single question, export the record as Markdown, and re-pick materials for material-generated sets. Practice recording is disabled while an interview is capturing audio, and closing or pressing `Esc` asks for confirmation when you already have progress.
 - **Speech and Q&A.** Capture system audio, microphone audio, or both. The app transcribes speech, merges short fragments, and skips duplicate questions. You can also request an answer from a transcript manually.
 - **Screenshot questions.** Select regions across multiple displays. Use Windows OCR or a compatible vision model, then edit recognized text before requesting another answer.
 - **Tailored answers.** Add your résumé and job description and select a concise, STAR, or technical answer template. Use saved answers from your local question bank for matching questions. Hotwords are stored per profile preset, and **用 LLM 从画像生成** (Generate from profile) extracts terms from your résumé and job description.

@@ -49,7 +49,10 @@ export default {
           <button class="pill small-pill" id="srExportAll" type="button">导出全部 Markdown</button>
           <button class="link danger" id="srClearAll" type="button">清空历史</button>
         </div>
-        <p class="sr-progress" id="srProgress" role="status" aria-live="polite" hidden></p>
+        <div class="sr-progress" id="srProgress" role="status" aria-live="polite" hidden>
+          <span id="srProgressText"></span>
+          <button class="link danger" id="srCancelTranscribe" type="button" hidden>取消转写</button>
+        </div>
         <div class="sr-list" id="srList"></div>
         <p class="sr-empty" id="srEmpty" hidden>暂无面试场次。开始一次面试后，这里会按场次记录问答、录音与观测统计。</p>
       </div>`;
@@ -57,6 +60,8 @@ export default {
     const $ = (id) => container.querySelector('#' + id);
     const list = $('srList');
     const progress = $('srProgress');
+    const progressText = $('srProgressText');
+    const cancelTranscribeBtn = $('srCancelTranscribe');
     const state = {
       sessions: [],
       recordings: new Map(), // sessionKey -> 录音组
@@ -81,9 +86,11 @@ export default {
     };
     const currentSessionId = () => ctx.getState()?.session?.id || '';
 
-    const setProgress = (text) => {
+    const setProgress = (text, { active = false } = {}) => {
       progress.hidden = !text;
-      progress.textContent = text || '';
+      progressText.textContent = text || '';
+      cancelTranscribeBtn.hidden = !active;
+      cancelTranscribeBtn.disabled = false;
     };
 
     async function loadSessions() {
@@ -171,11 +178,11 @@ export default {
         );
       }
       if (session.timingSummary) lines.push(`平均耗时：${session.timingSummary}`);
-      if (!lines.length) return '';
-      return `<div class="sr-block">
-        <div class="sr-block-title">观测统计</div>
-        ${lines.map((line) => `<div class="sr-stat">${esc(line)}</div>`).join('')}
-      </div>`;
+      if (!lines.length) return null;
+      return {
+        title: '观测统计（诊断）',
+        body: lines.map((line) => `<div class="sr-stat">${esc(line)}</div>`).join(''),
+      };
     }
 
     function renderRecordings(session) {
@@ -251,6 +258,11 @@ export default {
             entry.timingSummary,
           ].filter(Boolean);
           const answer = entry.answer || '';
+          const answerHtmlStr = answer
+            ? typeof ctx.bridge.renderMarkdown === 'function'
+              ? ctx.bridge.renderMarkdown(answer)
+              : esc(answer)
+            : '';
           return `<article class="sr-qa" data-entry-id="${esc(entry.id)}">
             <div class="sr-qa-meta">
               ${meta.map((item) => `<span>${esc(item)}</span>`).join('')}
@@ -261,7 +273,7 @@ export default {
               </span>
             </div>
             <div class="sr-q">${esc(entry.question || entry.questionPreview || '')}</div>
-            ${answer ? `<div class="sr-a">${esc(answer)}</div>` : `<div class="sr-a muted">${esc(entry.message || '（没有答案）')}</div>`}
+            ${answer ? `<div class="sr-a">${answerHtmlStr}</div>` : `<div class="sr-a muted">${esc(entry.message || '（没有答案）')}</div>`}
           </article>`;
         })
         .join('');
@@ -306,11 +318,16 @@ export default {
       const actions = editing
         ? `<button class="pill small-pill" data-act="rename-save" type="button">保存</button>
            <button class="link" data-act="rename-cancel" type="button">取消</button>`
-        : `<button class="pill small-pill" data-act="replay" type="button" title="把这个场次的问答加载进「面试会议」">回放到面试会议</button>
-           ${session.okCount ? '<button class="link" data-act="practice" type="button">用本场题目练习</button>' : ''}
-           <button class="link" data-act="rename" type="button">改名</button>
-           <button class="link" data-act="export" type="button">导出</button>
-           <button class="link row-delete" data-act="delete" type="button">删除</button>`;
+        : `<button class="pill small-pill" data-act="replay" type="button" title="切换到这个场次并打开面试悬浮窗继续作答">继续这场面试</button>
+           ${session.okCount ? '<button class="link" data-act="practice" type="button" title="用本场面试问过的问题进行模拟练习">模拟练习</button>' : ''}
+           <details class="sr-more">
+             <summary class="link sr-more-trigger" title="更多操作" aria-label="更多场次操作">⋯</summary>
+             <div class="sr-more-menu" role="menu">
+               <button class="link" data-act="rename" type="button" role="menuitem">改名</button>
+               <button class="link" data-act="export" type="button" role="menuitem">导出 Markdown</button>
+               <button class="link row-delete" data-act="delete" type="button" role="menuitem">删除场次</button>
+             </div>
+           </details>`;
       return `<section class="sr-item${open ? ' open' : ''}" data-session-id="${esc(id)}">
         <div class="sr-head" role="button" tabindex="0" aria-expanded="${open}">
           <span class="sr-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>
@@ -320,7 +337,7 @@ export default {
           <span class="sr-badges">${badges.map((badge) => `<span class="sr-badge">${esc(badge)}</span>`).join('')}</span>
           <span class="sr-actions">${actions}</span>
         </div>
-        ${open ? `<div class="sr-body">${renderStats(session)}${renderSection(session, 'recordings', renderRecordings(session))}${renderSection(session, 'entries', renderEntries(session))}</div>` : ''}
+        ${open ? `<div class="sr-body">${renderSection(session, 'recordings', renderRecordings(session))}${renderSection(session, 'entries', renderEntries(session))}${renderSection(session, 'stats', renderStats(session))}</div>` : ''}
       </section>`;
     }
 
@@ -368,16 +385,16 @@ export default {
 
     async function replay(id) {
       if (audioBusy()) {
-        ctx.toast('正在收音，请先停止收音再回放');
+        ctx.toast('正在收音，请先停止收音再切换场次');
         return;
       }
       const current = ctx.getState()?.session;
       if (current && current.id !== id && Number(current.qaCount) > 0) {
         const confirmed = ctx.bridge.confirm
           ? await ctx.bridge.confirm({
-              title: '回放这个场次',
-              message: `当前场次「${current.title || ''}」会被归档，之后的新问答会记到回放的场次里。`,
-              confirmText: '回放',
+              title: '继续这场面试',
+              message: `当前场次「${current.title || ''}」会被归档，之后的新问答会记到所选场次里。`,
+              confirmText: '继续面试',
             })
           : true;
         if (!confirmed) return;
@@ -385,14 +402,16 @@ export default {
       try {
         const res = await ctx.api.switchInterviewSession(id);
         if (!res?.ok) {
-          ctx.toast(res?.error || '回放失败');
+          ctx.toast(res?.error || '切换场次失败');
           return;
         }
         const shown = Number(res.displayCount ?? res.restoredCount ?? 0) || 0;
-        ctx.toast(shown ? `已回放 ${shown} 轮问答到面试会议` : '该场次没有可回放的问答');
-        await ctx.navigate('meeting');
+        ctx.toast(shown ? `已切回场次并恢复 ${shown} 轮问答，正在打开悬浮窗` : '已切回该场次，正在打开悬浮窗');
+        await ctx.openOverlay();
+        await ctx.api.minimizeWorkspace?.();
+        await ctx.openOverlay();
       } catch (error) {
-        ctx.toast(`回放失败：${error.message}`);
+        ctx.toast(`切换场次失败：${error.message}`);
       }
     }
 
@@ -432,37 +451,72 @@ export default {
     }
 
     async function deleteSession(id) {
-      const confirmed = ctx.bridge.confirm
-        ? await ctx.bridge.confirm({
+      const groups = state.recordings.get(id) || [];
+      let confirmed = true;
+      let alsoDeleteRecordings = false;
+      if (ctx.bridge.confirm) {
+        if (groups.length) {
+          const result = await ctx.bridge.confirm({
             title: '删除这个场次',
-            message: '会删掉这个场次的全部问答记录（录音文件不受影响）。',
+            message: '会删掉这个场次的全部问答记录。',
             confirmText: '删除',
             danger: true,
-          })
-        : true;
+            checkboxLabel: `同时删除该场次的 ${groups.length} 组录音与转写文件`,
+            checkboxChecked: false,
+            returnDetails: true,
+          });
+          confirmed = Boolean(result?.confirmed);
+          alsoDeleteRecordings = Boolean(result?.checked);
+        } else {
+          confirmed = await ctx.bridge.confirm({
+            title: '删除这个场次',
+            message: '会删掉这个场次的全部问答记录。',
+            confirmText: '删除',
+            danger: true,
+          });
+        }
+      }
       if (!confirmed) return;
       try {
         await ctx.api.deleteHistorySession(id);
+        let recDeleted = 0;
+        if (alsoDeleteRecordings && groups.length) {
+          for (const group of groups) {
+            try {
+              const res = await ctx.api.deleteRecording?.(group.base);
+              if (res?.ok) recDeleted += 1;
+            } catch {
+              /* 单组删除失败不阻断其它组 */
+            }
+          }
+        }
         state.open.delete(id);
         state.entries.delete(id);
         await refresh();
-        ctx.toast('已删除该场次记录');
+        ctx.toast(recDeleted ? `已删除该场次记录及 ${recDeleted} 组录音` : '已删除该场次记录');
       } catch (error) {
         ctx.toast(`删除失败：${error.message}`);
       }
     }
 
     async function transcribe(base, source, engineId) {
+      setProgress('正在准备转写…', { active: true });
       try {
         const res = await ctx.api.transcribeRecording({ base, source, engineId: engineId || 'current' });
+        if (res?.cancelled) {
+          setProgress('已取消转写。', { active: false });
+          return;
+        }
         if (!res?.ok) {
+          setProgress('', { active: false });
           ctx.toast(res?.error || '转写失败');
           return;
         }
-        setProgress(`转写完成：${res.transcribed} 段 / ${res.chars} 字，跳过静音 ${res.skippedSilent} 段（${res.engineLabel}）`);
+        setProgress(`转写完成：${res.transcribed} 段 / ${res.chars} 字，跳过静音 ${res.skippedSilent} 段（${res.engineLabel}）`, { active: false });
         await loadRecordings();
         render();
       } catch (error) {
+        setProgress('', { active: false });
         ctx.toast(`转写失败：${error.message}`);
       }
     }
@@ -602,14 +656,35 @@ export default {
       const item = event.target.closest('.sr-item');
       if (!item) return;
       const id = item.dataset.sessionId;
+      const summary = event.target.closest('.sr-more-trigger');
+      if (summary) {
+        event.stopPropagation();
+        const currentMore = summary.closest('.sr-more');
+        for (const other of list.querySelectorAll('.sr-more[open]')) {
+          if (other !== currentMore) other.open = false;
+        }
+        return;
+      }
       const button = event.target.closest('[data-act]');
       if (button) {
         event.stopPropagation();
+        const openMore = button.closest('.sr-more');
+        if (openMore) openMore.open = false;
         void handleAction(button.dataset.act, id, button, item);
+        return;
+      }
+      if (event.target.closest('.sr-more')) {
+        event.stopPropagation();
         return;
       }
       if (event.target.closest('.sr-head')) void toggle(id);
     });
+    const closeMenusOnOutsideClick = (event) => {
+      if (event.target.closest?.('.sr-more')) return;
+      for (const openMore of list.querySelectorAll('.sr-more[open]')) openMore.open = false;
+    };
+    document.addEventListener('click', closeMenusOnOutsideClick);
+    offs.push(() => document.removeEventListener('click', closeMenusOnOutsideClick));
     list.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       if (event.target.closest('button, input, select')) return;
@@ -667,9 +742,20 @@ export default {
       }
     }));
     offs.push(ctx.api.onHistoryAdded?.(() => void refresh()) || (() => {}));
+    cancelTranscribeBtn.addEventListener('click', async () => {
+      cancelTranscribeBtn.disabled = true;
+      try {
+        await ctx.api.cancelRecordingTranscribe?.();
+        setProgress('正在取消转写…', { active: false });
+        ctx.toast('已请求取消转写');
+      } catch (error) {
+        cancelTranscribeBtn.disabled = false;
+        ctx.toast(`取消失败：${error.message}`);
+      }
+    });
     offs.push(
       ctx.api.onRecordingProgress?.((payload = {}) => {
-        setProgress(`正在转写（${payload.engineLabel || ''}）：${payload.done || 0}/${payload.total || 0} 段`);
+        setProgress(`正在转写（${payload.engineLabel || ''}）：${payload.done || 0}/${payload.total || 0} 段`, { active: true });
       }) || (() => {}),
     );
     offs.push(
@@ -679,7 +765,7 @@ export default {
     );
     offs.push(
       ctx.api.onRecordingError?.((payload = {}) => {
-        setProgress(`转写失败：${payload.error || payload.message || '未知错误'}`);
+        setProgress(`转写失败：${payload.error || payload.message || '未知错误'}`, { active: false });
       }) || (() => {}),
     );
 

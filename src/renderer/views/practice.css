@@ -54,3 +54,9 @@
 .practice-feedback > div + div { margin-top: 10px; }
 .practice-feedback blockquote { margin: 0 0 4px; padding-inline-start: 8px; border-inline-start: 2px solid var(--primary-active); color: var(--muted); }
 .practice-review-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.practice-confirm { width: min(420px, calc(100vw - 48px)); }
+.practice-confirm .practice-content { display: grid; gap: 14px; }
+.practice-confirm .ws-btn.danger {
+  border-color: color-mix(in srgb, var(--danger, #c64545) 55%, var(--line));
+  color: var(--danger, #c64545);
+}

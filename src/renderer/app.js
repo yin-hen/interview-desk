@@ -117,6 +117,9 @@ const els = {
   confirmModal: $('confirmModal'),
   confirmTitle: $('confirmTitle'),
   confirmMessage: $('confirmMessage'),
+  confirmCheckRow: $('confirmCheckRow'),
+  confirmCheckbox: $('confirmCheckbox'),
+  confirmCheckboxLabel: $('confirmCheckboxLabel'),
   btnConfirmOk: $('btnConfirmOk'),
   btnConfirmCancel: $('btnConfirmCancel'),
 };
@@ -212,9 +215,6 @@ function setServiceActionState(text, tone = '') {
 // 自管文案的（btnVerifyServices）、disabled 由渲染管理的（候选人预设、清除 Key）都不在这里。
 const PENDING_BUTTON_LABELS = {
   btnSaveSettings: '保存中…',
-  btnSaveServiceProfile: '保存中…',
-  btnApplyServiceProfile: '切换中…',
-  btnDeleteServiceProfile: '删除中…',
   btnClearRegions: '清除中…',
   btnTestEmbedding: '测试中…',
   btnReindexRag: '重建中…',
@@ -975,17 +975,31 @@ function showAnswerSkeleton() {
 }
 
 /* ---------- 应用内确认框（替代原生 confirm） ---------- */
+let confirmReturnDetails = false;
 function confirmDialog({
   title = '确认',
   message = '',
   confirmText = '确定',
   cancelText = '取消',
   danger = false,
+  checkboxLabel = '',
+  checkboxChecked = false,
+  returnDetails = false,
 } = {}) {
-  if (!els.confirmModal) return Promise.resolve(window.confirm(message));
+  if (!els.confirmModal) {
+    const ok = window.confirm(message);
+    return Promise.resolve(returnDetails ? { confirmed: ok, checked: Boolean(checkboxChecked) } : ok);
+  }
   if (confirmResolver) settleConfirm(false);
+  confirmReturnDetails = Boolean(returnDetails);
   els.confirmTitle.textContent = title;
   els.confirmMessage.textContent = String(message || '');
+  if (els.confirmCheckRow && els.confirmCheckbox && els.confirmCheckboxLabel) {
+    const hasCheck = Boolean(checkboxLabel);
+    els.confirmCheckRow.hidden = !hasCheck;
+    els.confirmCheckbox.checked = hasCheck ? Boolean(checkboxChecked) : false;
+    els.confirmCheckboxLabel.textContent = hasCheck ? String(checkboxLabel) : '';
+  }
   els.btnConfirmOk.textContent = confirmText;
   els.btnConfirmCancel.textContent = cancelText;
   els.btnConfirmOk.classList.toggle('danger', Boolean(danger));
@@ -999,12 +1013,16 @@ function confirmDialog({
 function settleConfirm(result) {
   if (!confirmResolver) return;
   const resolve = confirmResolver;
+  const wantDetails = confirmReturnDetails;
+  const checked = Boolean(els.confirmCheckbox?.checked);
   confirmResolver = null;
+  confirmReturnDetails = false;
   els.confirmModal.hidden = true;
+  if (els.confirmCheckRow) els.confirmCheckRow.hidden = true;
   const focusTarget = confirmPreviousFocus;
   confirmPreviousFocus = null;
   if (focusTarget && document.contains(focusTarget)) focusTarget.focus();
-  resolve(Boolean(result));
+  resolve(wantDetails ? { confirmed: Boolean(result), checked } : Boolean(result));
 }
 
 /* ---------- 标题栏服务健康徽标 ---------- */
@@ -1042,7 +1060,7 @@ function renderServiceHealthPill(status) {
   ]
     .filter(Boolean)
     .join('\n');
-  els.serviceHealthPill.title = `${detail}\n点击打开设置查看详情`;
+  els.serviceHealthPill.title = `${detail}\n点击打开工作台「模型配置」查看详情`;
 }
 
 function setStatus(kind, text) {
@@ -2744,7 +2762,7 @@ function applyLocalServicePreset() {
   if (visionUrl && !isLoopbackInputUrl(visionUrl)) {
     $('visionBaseUrl').value = '';
   }
-  if ($('uploadMode').value === 'http' && !isLoopbackInputUrl($('uploadUrl').value)) {
+  if ($('uploadMode') && $('uploadMode').value === 'http' && !isLoopbackInputUrl($('uploadUrl')?.value || '')) {
     $('uploadMode').value = 'local';
   }
   $('asrAutoStartLocal').checked = true;
@@ -3822,13 +3840,8 @@ function populateSettingsForm(cfg) {
   els.captureScope.value = cfg.capture?.scope || 'region';
   els.captureDisplay.value = cfg.capture?.display || 'cursor';
   $('captureSaveScreenshots').checked = cfg.capture?.saveScreenshots !== false;
-  $('captureUploadAnswerScreenshots').checked =
-    cfg.capture?.uploadAnswerScreenshots === true;
   $('captureRememberRegion').checked = cfg.capture?.rememberRegion !== false;
   renderRegionMemoryHint(cfg.capture?.regions);
-  $('uploadMode').value = cfg.upload.mode;
-  $('uploadUrl').value = cfg.upload.url;
-  $('uploadMethod').value = cfg.upload.method;
   $('historyEnabled').checked = cfg.history?.enabled !== false;
   if ($('recordingAutoPrune')) $('recordingAutoPrune').checked = cfg.recording?.autoPrune === true;
   $('recordingKeepSessions').value = String(cfg.recording?.keepSessions ?? 5);
@@ -3921,10 +3934,12 @@ const setQaPanel = (key, open) =>
 const setRagPanel = (key, open) =>
   setPanel(ragPanels, RAG_PANEL_IDS, RAG_PANEL_TOGGLES, key, open, key === 'import' ? 'ragDocTitleInput' : '');
 
-// 文档行的行内状态：预览展开 / 预设编辑
+// 文档行的行内状态：预览展开 / 预设编辑；题库行展开状态
 let ragPreviewId = '';
 let ragPreviewText = '';
 let ragMetaEditId = '';
+let qaExpandedId = '';
+let latestQaItems = [];
 
 function knowledgePositionPresets() {
   return Array.isArray(draftCandidate?.presets) && draftCandidate.presets.length
@@ -4002,6 +4017,7 @@ function renderKnowledgeSnapshot(snapshot) {
   const qaList = $('qaItemList');
   if (qaList) {
     const qaItems = Array.isArray(snapshot?.qaItems) ? snapshot.qaItems : [];
+    latestQaItems = qaItems;
     if (!qaItems.length) {
       qaList.innerHTML = '<p class="empty">题库还没有题目：点「导入题库」或「添加题目」</p>';
     } else {
@@ -4012,18 +4028,24 @@ function renderKnowledgeSnapshot(snapshot) {
       }
       qaList.innerHTML = visibleItems
         .map((item) => {
+          const itemId = String(item.id);
           const previewAns = String(item.answer || '').replace(/\s+/g, ' ').trim();
           const clippedAns =
             previewAns.length > 96 ? `${previewAns.slice(0, 96)}…` : previewAns;
-          const selected = qaSelection.has(String(item.id));
+          const selected = qaSelection.has(itemId);
+          const expanded = qaExpandedId === itemId;
           return `
-            <div class="knowledge-row${selected ? ' is-selected' : ''}">
-              <label class="qa-row-check"><input type="checkbox" data-qa-select="${escapeHtml(item.id)}"${selected ? ' checked' : ''} aria-label="选择这道题" /></label>
-              <div class="knowledge-row-main">
+            <div class="knowledge-row${selected ? ' is-selected' : ''}${expanded ? ' is-expanded' : ''}" data-qa-row-id="${escapeHtml(itemId)}">
+              <label class="qa-row-check"><input type="checkbox" data-qa-select="${escapeHtml(itemId)}"${selected ? ' checked' : ''} aria-label="选择这道题" /></label>
+              <div class="knowledge-row-main qa-row-toggle" role="button" tabindex="0" aria-expanded="${expanded}" data-toggle-qa-id="${escapeHtml(itemId)}" title="点击展开或收起完整答案">
                 <div class="knowledge-row-title">${escapeHtml(item.question)}</div>
-                <div class="knowledge-row-meta">${escapeHtml(posName(item.positionId))} · ${escapeHtml(item.sourceName || '题库')} · ${escapeHtml(clippedAns)}</div>
+                <div class="knowledge-row-meta">${escapeHtml(posName(item.positionId))} · ${escapeHtml(item.sourceName || '题库')}${expanded ? '' : ` · ${escapeHtml(clippedAns)}`}</div>
+                ${expanded ? `<div class="qa-answer-full">${answerHtml(item.answer || '')}</div>` : ''}
               </div>
-              <button class="link row-delete" type="button" data-del-qa-id="${escapeHtml(item.id)}">删除</button>
+              <div class="knowledge-row-actions">
+                <button class="link" type="button" data-edit-qa-id="${escapeHtml(itemId)}">编辑</button>
+                <button class="link row-delete" type="button" data-del-qa-id="${escapeHtml(itemId)}">删除</button>
+              </div>
             </div>
           `;
         })
@@ -4351,13 +4373,13 @@ async function saveSettingsFromUi({ closeAfter = true } = {}) {
       scope: els.captureScope.value,
       display: els.captureDisplay.value,
       saveScreenshots: $('captureSaveScreenshots').checked,
-      uploadAnswerScreenshots: $('captureUploadAnswerScreenshots').checked,
+      uploadAnswerScreenshots: false,
       rememberRegion: $('captureRememberRegion').checked,
     },
     upload: {
-      mode: $('uploadMode').value,
-      url: $('uploadUrl').value.trim(),
-      method: $('uploadMethod').value,
+      mode: 'local',
+      url: '',
+      method: 'PUT',
     },
     history: {
       enabled: $('historyEnabled').checked,
@@ -4490,8 +4512,15 @@ function bind() {
       await window.api.openWorkspace();
     };
   }
-  if (els.serviceHealthPill) els.serviceHealthPill.onclick = () => void openSettings();
-  if ($('btnAlertAction')) $('btnAlertAction').onclick = () => void openSettings();
+  const openModelsConfig = () => {
+    if (typeof window.api.openWorkspace === 'function') {
+      void window.api.openWorkspace('models');
+      return;
+    }
+    void openSettings();
+  };
+  if (els.serviceHealthPill) els.serviceHealthPill.onclick = openModelsConfig;
+  if ($('btnAlertAction')) $('btnAlertAction').onclick = openModelsConfig;
   if ($('btnAlertClose')) $('btnAlertClose').onclick = () => hideAlertBar();
   if ($('btnAlertRetry')) {
     $('btnAlertRetry').onclick = () => {
@@ -4529,7 +4558,13 @@ function bind() {
     const tab = event.target.closest('.settings-tab');
     if (tab?.dataset?.tabTarget) activateSettingsTab(tab.dataset.tabTarget);
   });
-  $('btnHistory').onclick = openHistory;
+  $('btnHistory').onclick = () => {
+    if (!WORKSPACE_MODE && typeof window.api.openWorkspace === 'function') {
+      void window.api.openWorkspace('history');
+      return;
+    }
+    openHistory();
+  };
   bindAnswerMoreMenu();
   $('btnCloseHistory').onclick = closeHistory;
   $('btnCloseHistoryFoot').onclick = closeHistory;
@@ -4764,77 +4799,6 @@ function bind() {
     renderCandidatePresetOptions();
     loadSelectedCandidateInputs();
     markSettingsDirty();
-  };
-  $('serviceProfileSelect')?.addEventListener('change', () => {
-    const id = $('serviceProfileSelect').value;
-    const item = (state?.config?.serviceProfiles?.items || []).find((p) => p.id === id);
-    if ($('serviceProfileName')) {
-      $('serviceProfileName').value = item ? item.name : '';
-    }
-  });
-  $('btnSaveServiceProfile').onclick = async () => {
-    const name = $('serviceProfileName')?.value.trim() || '';
-    if (!name) {
-      toast('请先输入配置档名称');
-      $('serviceProfileName')?.focus();
-      return;
-    }
-    const savedOk = await saveSettingsFromUi({ closeAfter: false });
-    if (!savedOk) return;
-    const selectedId = $('serviceProfileSelect')?.value || '';
-    const existing = (state?.config?.serviceProfiles?.items || []).find(
-      (item) => item.id === selectedId && item.name === name,
-    );
-    try {
-      const res = await window.api.saveServiceProfile({
-        id: existing ? existing.id : '',
-        name,
-        fromCurrent: true,
-      });
-      if (res?.config) populateSettingsForm(res.config);
-      toast(`配置档“${name}”已保存`);
-    } catch (error) {
-      showSettingsError(`保存配置档失败：${error.message}`);
-    }
-  };
-  $('btnApplyServiceProfile').onclick = async () => {
-    const id = $('serviceProfileSelect')?.value || '';
-    if (!id) {
-      toast('请先选择要切换的配置档');
-      return;
-    }
-    try {
-      const res = await window.api.applyServiceProfile(id);
-      if (res?.config) populateSettingsForm(res.config);
-      await checkServices(false);
-      toast('已切换并应用服务配置档');
-    } catch (error) {
-      showSettingsError(`切换配置档失败：${error.message}`);
-    }
-  };
-  $('btnDeleteServiceProfile').onclick = async () => {
-    const id = $('serviceProfileSelect')?.value || '';
-    if (!id) {
-      toast('请先选择要删除的配置档');
-      return;
-    }
-    const confirmed = await confirmDialog({
-      title: '删除服务配置档',
-      message: '确定删除该服务配置档？',
-      confirmText: '删除',
-      danger: true,
-    });
-    if (!confirmed) return;
-    try {
-      const res = await window.api.deleteServiceProfile(id);
-      if (res?.config) {
-        renderServiceProfileOptions(res.config);
-        if ($('serviceProfileName')) $('serviceProfileName').value = '';
-      }
-      toast('配置档已删除');
-    } catch (error) {
-      showSettingsError(`删除配置档失败：${error.message}`);
-    }
   };
   $('btnClearRegions').onclick = clearRegionMemory;
   $('btnClearLlmKey').onclick = () => markKeyForClear('llm');
@@ -5088,27 +5052,59 @@ function bind() {
     }
   });
   $('qaItemList')?.addEventListener('click', async (event) => {
-    const del = event.target.closest('button[data-del-qa-id]');
-    if (!del) return;
-    const id = del.dataset.delQaId;
-    const question = del.closest('.knowledge-row')?.querySelector('.knowledge-row-title')?.textContent || '';
-    const chars = Array.from(question);
-    const preview = chars.slice(0, 30).join('') + (chars.length > 30 ? '…' : '');
-    const confirmed = await confirmDialog({
-      title: '删除题目',
-      message: `确定删除「${preview}」？删除后无法恢复。`,
-      confirmText: '删除',
-      danger: true,
-    });
-    if (!confirmed) return;
-    try {
-      await window.api.deleteQaItem(id);
-      qaSelection.delete(id);
-      await loadKnowledgePanel();
-      toast('已删除该条题目');
-    } catch (error) {
-      toast(`删除失败：${error.message}`);
+    const editBtn = event.target.closest('button[data-edit-qa-id]');
+    if (editBtn) {
+      const id = String(editBtn.dataset.editQaId || '');
+      const item = latestQaItems.find((entry) => String(entry.id) === id);
+      if (!item) return;
+      setQaPanel('add', true);
+      if ($('qaQuestionInput')) $('qaQuestionInput').value = item.question || '';
+      if ($('qaAnswerInput')) $('qaAnswerInput').value = item.answer || '';
+      if ($('qaPositionSelect')) $('qaPositionSelect').value = item.positionId || '';
+      $('qaPanelAdd')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      $('qaAnswerInput')?.focus();
+      toast('已载入题目到编辑区，修改后点「添加到题库」即可覆盖更新');
+      return;
     }
+    const del = event.target.closest('button[data-del-qa-id]');
+    if (del) {
+      const id = del.dataset.delQaId;
+      const question = del.closest('.knowledge-row')?.querySelector('.knowledge-row-title')?.textContent || '';
+      const chars = Array.from(question);
+      const preview = chars.slice(0, 30).join('') + (chars.length > 30 ? '…' : '');
+      const confirmed = await confirmDialog({
+        title: '删除题目',
+        message: `确定删除「${preview}」？删除后无法恢复。`,
+        confirmText: '删除',
+        danger: true,
+      });
+      if (!confirmed) return;
+      try {
+        await window.api.deleteQaItem(id);
+        qaSelection.delete(id);
+        if (qaExpandedId === String(id)) qaExpandedId = '';
+        await loadKnowledgePanel();
+        toast('已删除该条题目');
+      } catch (error) {
+        toast(`删除失败：${error.message}`);
+      }
+      return;
+    }
+    const toggle = event.target.closest('[data-toggle-qa-id]');
+    if (toggle && !event.target.closest('a, button, input')) {
+      const id = String(toggle.dataset.toggleQaId || '');
+      qaExpandedId = qaExpandedId === id ? '' : id;
+      if (knowledgeSnapshot) renderKnowledgeSnapshot(knowledgeSnapshot);
+    }
+  });
+  $('qaItemList')?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const toggle = event.target.closest('[data-toggle-qa-id]');
+    if (!toggle) return;
+    event.preventDefault();
+    const id = String(toggle.dataset.toggleQaId || '');
+    qaExpandedId = qaExpandedId === id ? '' : id;
+    if (knowledgeSnapshot) renderKnowledgeSnapshot(knowledgeSnapshot);
   });
   $('qaItemList')?.addEventListener('change', (event) => {
     const box = event.target.closest('input[data-qa-select]');
@@ -6176,30 +6172,6 @@ function createWorkspaceBridge() {
       if (toastSlot && els.toast) toastSlot.appendChild(els.toast);
     },
 
-    // 面试会议：把转写 / 答案面板和底部操作栏搬进页面，渲染逻辑沿用 app.js
-    mountMeeting(container) {
-      // 顺序与悬浮窗一致：面板 → 底部操作栏 → 最下方的电平行
-      const nodes = [
-        $('captureBar'),
-        document.querySelector('main.panels'),
-        document.querySelector('footer.composer'),
-        document.querySelector('section.meter'),
-        els.audioChannels,
-      ].filter(Boolean);
-      return reparentInto(container, nodes);
-    },
-
-    // 历史：复用历史弹窗（含场次归档、录音与按需转写）
-    mountHistory(container) {
-      const restore = reparentInto(container, [els.historyModal]);
-      els.historyModal.hidden = false;
-      openHistory();
-      return () => {
-        closeHistory();
-        restore();
-      };
-    },
-
     // 设置：复用设置弹窗（5 个分类页签保留在工作台页面里）
     mountSettings(container) {
       const restore = reparentInto(container, [els.settings]);
@@ -6261,6 +6233,7 @@ function createWorkspaceBridge() {
     markSettingsDirty,
     isSettingsDirty: () => settingsDirty,
     confirm: (options) => confirmDialog(options),
+    renderMarkdown: (text) => answerHtml(text),
     refreshModelSettings() {
       if (state?.config) populateSettingsForm(state.config);
     },

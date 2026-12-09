@@ -54,6 +54,7 @@
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8M16 7h4M4 12h4M12 12h8M4 17h10M18 17h2" /><circle cx="14" cy="7" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="16" cy="17" r="2" /></svg>
           </button>
+          <span class="titlebar-sep" aria-hidden="true"></span>
           <button class="icon" id="btnHide" title="隐藏" aria-label="隐藏">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
           </button>
@@ -126,7 +127,7 @@
       <div class="alert-bar" id="alertBar" role="alert" hidden>
         <span class="alert-text" id="alertText"></span>
         <button class="link" id="btnAlertRetry" type="button" hidden>重试</button>
-        <button class="link" id="btnAlertAction" type="button">查看设置</button>
+        <button class="link" id="btnAlertAction" type="button">模型配置</button>
         <button class="link" id="btnAlertClose" type="button">忽略</button>
       </div>
 
@@ -187,7 +188,7 @@
                 <span class="answer-more-icon" aria-hidden="true">⋯</span><span class="tool-label">更多</span>
               </button>
               <div class="answer-more-menu" id="answerMoreMenu" popover="auto" role="menu" aria-labelledby="btnAnswerMore">
-                <button class="link" id="btnHistory" type="button" role="menuitem" tabindex="-1">历史</button>
+                <button class="link" id="btnHistory" type="button" role="menuitem" tabindex="-1" title="在工作台打开场次记录与录音复盘">场次记录</button>
                 <button class="link" id="btnVisionSource" type="button" role="menuitem" tabindex="-1" hidden>识别依据</button>
               </div>
             </div>
@@ -272,7 +273,7 @@
           </button>
         </header>
         <nav class="settings-tabs" id="settingsTabs" role="tablist" aria-label="设置分类">
-          <button class="settings-tab active" type="button" role="tab" aria-selected="true" data-tab-target="models">模型与简历</button>
+          <button class="settings-tab active" type="button" role="tab" aria-selected="true" data-tab-target="models">回答与画像</button>
           <button class="settings-tab" type="button" role="tab" aria-selected="false" data-tab-target="audio">语音音频</button>
           <button class="settings-tab" type="button" role="tab" aria-selected="false" data-tab-target="capture">截图视觉</button>
           <button class="settings-tab" type="button" role="tab" aria-selected="false" data-tab-target="data">数据与隐私</button>
@@ -352,7 +353,7 @@
           </fieldset>
 
           <fieldset data-settings-tab="models" data-models-page="1">
-            <legend>服务状态与配置档</legend>
+            <legend>服务状态</legend>
             <div class="service-status-grid">
               <div class="service-status-row"><span>LLM</span><span class="health unknown" id="llmHealth">未检查</span></div>
               <div class="service-status-row"><span>ASR</span><span class="health unknown" id="asrHealth">未检查</span></div>
@@ -365,21 +366,6 @@
             </div>
             <p class="service-action-state" id="serviceActionState" role="status" aria-live="polite" hidden></p>
             <p class="field-help" id="serviceHint">应用启动时会检查本地 ASR 和 LLM 端口；点击“验证接口”会实际检查 /v1/models、鉴权与健康端点。</p>
-            <div class="profile-box">
-              <label>服务配置档（多套切换）</label>
-              <div class="inline-row profile-bar">
-                <select id="serviceProfileSelect">
-                  <option value="">未选择配置档</option>
-                </select>
-                <button class="link on" id="btnApplyServiceProfile" type="button">切换应用</button>
-                <button class="link danger" id="btnDeleteServiceProfile" type="button">删除</button>
-              </div>
-              <div class="inline-row profile-bar">
-                <input id="serviceProfileName" placeholder="配置档名称，如：本机代理 / 云端 API" />
-                <button class="pill small-pill" id="btnSaveServiceProfile" type="button">存为配置档</button>
-              </div>
-              <p class="field-help">每套配置档单独保存 LLM、ASR、视觉服务与各自加密绑定的 API Key；点击“切换应用”立即恢复。</p>
-            </div>
           </fieldset>
 
           <fieldset data-settings-tab="models-conn" data-models-section="vector">
@@ -424,14 +410,13 @@
                 <button class="link" type="button" data-bank-settings-close="qa">完成</button>
               </div>
             </div>
-            <p class="bank-what" data-note-id="bank-what-qa"><strong>高频题库 = 你写好的标准答案。</strong>面试官问的问题和题库里的题干足够相似（默认 72% 以上）时，直接把你写的答案作为回答输出，不等模型；没到阈值时题库不参与，改走离线文档和模型。关掉「高频题库命中直接作答」后，答案只作为参考交给模型组织。适合自我介绍、离职原因、项目亮点这类要一字不差的问题。</p>
+            <p class="bank-what" data-note-id="bank-what-qa"><strong>高频题库 = 标准答案：</strong>问法相似度达阈值即直接输出（可在右上角「设置」关闭直出改为仅作参考）。</p>
             <div class="inline-row wrap-row qa-actions">
               <button class="pill small-pill" id="btnQaToggleImport" type="button" aria-expanded="false" aria-controls="qaPanelImport">导入题库</button>
               <button class="pill small-pill" id="btnQaToggleAdd" type="button" aria-expanded="false" aria-controls="qaPanelAdd">添加题目</button>
               <button class="link" id="btnExportQaFile" type="button">导出全部</button>
               <button class="link danger" id="btnClearQaItems" type="button">清空题库</button>
             </div>
-            <p class="hint">题目按岗位预设生效：未绑定岗位的题目在所有预设下都能命中。</p>
 
             <div class="qa-panel" id="qaPanelImport" hidden>
               <div class="inline-row wrap-row">
@@ -506,11 +491,10 @@
                 <button class="link" type="button" data-bank-settings-close="rag">完成</button>
               </div>
             </div>
-            <p class="bank-what" data-note-id="bank-what-rag"><strong>离线文档 = 给模型看的参考材料。</strong>简历 / 面经 / JD 整篇导入后切块建索引，面试时按意思检索最相关的几段，交给模型组织成回答。适合资料多、需要细节支撑的问题。</p>
+            <p class="bank-what" data-note-id="bank-what-rag"><strong>离线文档 = 参考材料：</strong>导入简历 / 面经 / JD 后自动切块建索引，面试时检索相关片段交给模型润色。</p>
             <div class="inline-row wrap-row qa-actions">
               <button class="pill small-pill" id="btnRagToggleImport" type="button" aria-expanded="false" aria-controls="ragPanelImport">导入文档</button>
             </div>
-            <p class="hint">简历 / 面经 / JD 都可以放进这里：粘贴正文或导入 DOCX / MD / TXT / JSON，面试时按岗位预设参与检索。</p>
 
             <div class="qa-panel" id="ragPanelImport" hidden>
               <div class="inline-row profile-bar">
@@ -579,12 +563,17 @@
 
           <fieldset data-settings-tab="audio">
             <legend>语音转写行为</legend>
-            <label class="row"><span>短句自动粘合（800ms 窗口）</span><input id="asrMergeShort" type="checkbox" /></label>
-            <label class="row"><span>过滤 Whisper 幻觉</span><input id="asrHallucinationFilter" type="checkbox" /></label>
-            <label class="row"><span>启动时自动启动本地 ASR</span><input id="asrAutoStartLocal" type="checkbox" /></label>
-            <label class="row"><span>退出时停止本应用启动的 ASR</span><input id="asrAutoStopLocal" type="checkbox" /></label>
-            <p class="field-help">“自动识别”会在配置了 qwen3-asr-flash-realtime 或 wss:// 地址时启用流式实时识别；兼容地址（/compatible-mode/v1）可自动推导实时端点。</p>
-            <details class="field-help help-more"><summary>更多</summary><p>同时过滤已知幻觉、重复乱码和低能量空段。</p></details>
+            <details class="settings-advanced">
+              <summary>高级转写选项（短句粘合 / 幻觉过滤 / 本地 ASR 启停）</summary>
+              <div class="settings-advanced-body">
+                <label class="row"><span>短句自动粘合（800ms 窗口）</span><input id="asrMergeShort" type="checkbox" /></label>
+                <label class="row"><span>过滤 Whisper 幻觉</span><input id="asrHallucinationFilter" type="checkbox" /></label>
+                <label class="row"><span>启动时自动启动本地 ASR</span><input id="asrAutoStartLocal" type="checkbox" /></label>
+                <label class="row"><span>退出时停止本应用启动的 ASR</span><input id="asrAutoStopLocal" type="checkbox" /></label>
+                <p class="field-help">“自动识别”会在配置了 qwen3-asr-flash-realtime 或 wss:// 地址时启用流式实时识别；兼容地址（/compatible-mode/v1）可自动推导实时端点。</p>
+                <details class="field-help help-more"><summary>更多</summary><p>同时过滤已知幻觉、重复乱码和低能量空段。</p></details>
+              </div>
+            </details>
           </fieldset>
 
           <fieldset data-settings-tab="audio">
@@ -623,12 +612,17 @@
               <button class="link" id="btnRefreshAudioDevices" type="button">刷新设备</button>
               <span class="hint" id="audioDeviceHint">系统声音使用 Windows 默认播放设备</span>
             </div>
-            <label class="row"><span>实时部分转写</span><input id="audioPartial" type="checkbox" /></label>
-            <label>实时更新间隔（毫秒）<input id="audioPartialInterval" type="number" min="400" max="3000" step="100" /></label>
-            <label class="row"><span>回声消除 / 混合模式抑制</span><input id="audioEcho" type="checkbox" /></label>
-            <label>VAD 阈值<input id="vadThreshold" type="number" min="0.001" max="0.2" step="0.001" /></label>
-            <p class="field-help">说话时按间隔发送最近约 4 秒音频做临时转写；静音后仍会发送完整最终段。</p>
-            <details class="field-help help-more"><summary>更多</summary><p>混合模式会关闭本地监听，并用浏览器回声消除和系统声优先门控抑制麦克风回授。</p></details>
+            <details class="settings-advanced">
+              <summary>高级音频参数（部分转写 / 回声抑制 / VAD 阈值）</summary>
+              <div class="settings-advanced-body">
+                <label class="row"><span>实时部分转写</span><input id="audioPartial" type="checkbox" /></label>
+                <label>实时更新间隔（毫秒）<input id="audioPartialInterval" type="number" min="400" max="3000" step="100" /></label>
+                <label class="row"><span>回声消除 / 混合模式抑制</span><input id="audioEcho" type="checkbox" /></label>
+                <label>VAD 阈值<input id="vadThreshold" type="number" min="0.001" max="0.2" step="0.001" /></label>
+                <p class="field-help">说话时按间隔发送最近约 4 秒音频做临时转写；静音后仍会发送完整最终段。</p>
+                <details class="field-help help-more"><summary>更多</summary><p>混合模式会关闭本地监听，并用浏览器回声消除和系统声优先门控抑制麦克风回授。</p></details>
+              </div>
+            </details>
           </fieldset>
 
           <fieldset data-settings-tab="capture">
@@ -654,9 +648,6 @@
             <label class="row"><span>将截图保存到本地</span><input id="captureSaveScreenshots" type="checkbox" /></label>
             <p class="field-help">关闭后，“截屏答题”只在应用数据目录的 analysis-tmp 中使用临时文件，识别完成即删除；选择“仅保存”时仍会保存。</p>
             <details class="field-help help-more"><summary>更多</summary><p>历史只记录 OCR 文本，不保留临时截图路径。</p></details>
-            <label class="row"><span>上传答题截图</span><input id="captureUploadAnswerScreenshots" type="checkbox" /></label>
-            <p class="field-help">默认关闭。开启后，答题截图会发送到配置的上传服务，即使关闭本地保存。</p>
-            <details class="field-help help-more"><summary>更多</summary><p>上传发生在识别前。“仅保存”仍按上传配置执行。</p></details>
           </fieldset>
 
           <fieldset data-settings-tab="models-conn" data-models-section="vision">
@@ -680,23 +671,6 @@
             <label class="row"><span>截图题目闸门</span><input id="visionQuestionGate" type="checkbox" /></label>
             <p class="field-help">开启后先用本地 OCR 判断画面是否像题目；设置页、聊天列表等普通界面会跳过 LLM。</p>
             <details class="field-help help-more"><summary>更多</summary><p>视觉模型模式也会先做一次 OCR 预检，识别不到文字时仍允许继续。</p></details>
-          </fieldset>
-
-          <fieldset data-settings-tab="capture">
-            <legend>截屏上传</legend>
-            <label>模式
-              <select id="uploadMode">
-                <option value="local">仅本地保存</option>
-                <option value="http">HTTP 上传</option>
-              </select>
-            </label>
-            <label>上传地址<input id="uploadUrl" placeholder="https://example.com/upload" /></label>
-            <label>请求方式
-              <select id="uploadMethod">
-                <option value="PUT">PUT（原始二进制）</option>
-                <option value="POST">POST（multipart）</option>
-              </select>
-            </label>
           </fieldset>
 
           <fieldset data-settings-tab="data">
@@ -934,7 +908,13 @@
         aria-describedby="confirmMessage"
       >
         <header><h2 id="confirmTitle">确认</h2></header>
-        <div class="modal-body"><p class="confirm-message" id="confirmMessage"></p></div>
+        <div class="modal-body">
+          <p class="confirm-message" id="confirmMessage"></p>
+          <label class="confirm-check" id="confirmCheckRow" hidden>
+            <input id="confirmCheckbox" type="checkbox" />
+            <span id="confirmCheckboxLabel"></span>
+          </label>
+        </div>
         <footer>
           <span></span>
           <div class="modal-actions">

@@ -1,4 +1,5 @@
 /* 设置弹窗在工作台里变成普通页面：去掉遮罩、居中和关闭按钮，交给外壳滚动 */
+.ws-host:has(> .ws-view-settings) { --ws-host-bottom-padding: 0px; }
 .ws-view-settings .modal {
   position: static;
   inset: auto;
@@ -9,13 +10,34 @@
   z-index: auto;
 }
 .ws-view-settings .modal-card {
-  max-width: none;
+  max-width: 820px;
   max-height: none;
+  overflow: visible;
   border-radius: 12px;
   box-shadow: none;
 }
 .ws-view-settings .modal-card > header { display: none; }
-.ws-view-settings .modal-body { overflow: visible; }
+.ws-view-settings .modal-body { overflow: visible; padding-bottom: 18px; }
+.ws-view-settings .modal-card > footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: var(--canvas);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 12px 12px;
+  padding: 12px 18px;
+  box-shadow: 0 -8px 14px -10px rgba(0, 0, 0, 0.22);
+}
+.ws-view-settings label.row {
+  padding: 4px 6px;
+  margin-left: -6px;
+  margin-right: -6px;
+  border-radius: 7px;
+  transition: background 0.12s ease;
+}
+.ws-view-settings label.row:hover {
+  background: var(--surface-soft);
+}
 .ws-view-settings .settings-tabs { border-radius: 10px; }
 .ws-view-settings #settingsModelsLink,
 .ws-view-settings .settings-answer-mode-edit { display: none; }

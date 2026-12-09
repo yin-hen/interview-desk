@@ -9,6 +9,16 @@ const CAPTURE_MODES = [
   ['single-manual', '同房间手动门控（共用一个麦克风或扬声器）'],
 ];
 
+function isLoopbackUrl(raw) {
+  if (!raw) return false;
+  try {
+    const host = new URL(String(raw).trim()).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
 function formatTime(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value || '');
@@ -69,17 +79,18 @@ export default {
               <select id="homeAnswerMode" class="home-select" aria-describedby="homeModeHint">
                 ${ANSWER_MODE_IDS.map((id) => `<option value="${id}">${escapeHtml(answerModeOptionLabel(id))}</option>`).join('')}
               </select>
+              <span class="home-field-hint" id="homeModeHint"></span>
             </label>
             <label class="home-field">
               <span class="home-field-label">面试场次</span>
               <select id="homeSessionMode" class="home-select"></select>
+              <span class="home-field-hint" id="homeSessionHint"></span>
             </label>
-            <label class="home-field" id="homeSessionTitleField" hidden>
+            <label class="home-field home-field-full" id="homeSessionTitleField" hidden>
               <span class="home-field-label">场次名称（可留空）</span>
               <input id="homeSessionTitle" class="home-select home-input" type="text" maxlength="60" placeholder="留空则自动命名" />
             </label>
           </div>
-          <p class="home-hint" id="homeSessionHint"></p>
           <div class="home-keep">
             <label class="home-switch">
               <input type="checkbox" id="homeKeepEnabled" role="switch" />
@@ -94,7 +105,6 @@ export default {
               <p class="home-hint" id="homeRecordingHint"></p>
             </div>
           </div>
-          <p class="home-hint" id="homeModeHint"></p>
           </div>
         </section>
       </div>
@@ -162,43 +172,18 @@ export default {
     }
 
     // 正在收音时关悬浮窗：让用户选「取消」还是「停止收音并关闭」
-    function askCloseWhileRecording() {
-      if (typeof document.createElement('dialog').showModal !== 'function') {
-        return Promise.resolve(window.confirm('正在收音：停止收音并关闭悬浮窗？') ? 'stop' : 'cancel');
+    async function askCloseWhileRecording() {
+      if (typeof ctx.bridge.confirm === 'function') {
+        const ok = await ctx.bridge.confirm({
+          title: '正在收音',
+          message: '关闭悬浮窗会中断当前收音；本场已经识别的问题和回答会保留。',
+          confirmText: '停止收音并关闭',
+          cancelText: '取消',
+          danger: true,
+        });
+        return ok ? 'stop' : 'cancel';
       }
-      return new Promise((resolve) => {
-        const dialog = document.createElement('dialog');
-        dialog.className = 'home-confirm';
-        dialog.innerHTML = `
-          <div class="home-confirm-card">
-            <h3>正在收音</h3>
-            <p>关闭悬浮窗会中断当前收音；本场已经识别的问题和回答会保留。</p>
-            <div class="home-confirm-actions">
-              <button class="ws-btn" type="button" data-choice="cancel">取消</button>
-              <button class="ws-btn primary" type="button" data-choice="stop">停止收音并关闭</button>
-            </div>
-          </div>`;
-        const finish = (choice) => {
-          dialog.remove();
-          resolve(choice);
-        };
-        dialog.addEventListener('click', (event) => {
-          const choice = event.target.closest('[data-choice]')?.dataset.choice;
-          if (choice) {
-            event.preventDefault();
-            finish(choice);
-            return;
-          }
-          if (event.target === dialog) finish('cancel');
-        });
-        dialog.addEventListener('cancel', (event) => {
-          event.preventDefault();
-          finish('cancel');
-        });
-        document.body.appendChild(dialog);
-        dialog.showModal();
-        dialog.querySelector('[data-choice="cancel"]')?.focus();
-      });
+      return 'cancel';
     }
 
     // 回答模式保存期间不把状态推送回写下拉，避免用户刚选的值被拨回
@@ -331,16 +316,25 @@ export default {
       const preset = (candidate.presets || []).find((item) => item.id === candidate.activePresetId);
       const asrOk = services?.asr?.ok;
       const llmOk = services?.llm?.ok;
+      const llmLocal = isLoopbackUrl(llm.baseUrl);
+      const llmReady = Boolean(llm.baseUrl) && (Boolean(llm.hasApiKey) || llmLocal || llmOk === true);
+      const llmKeyDetail = llm.hasApiKey
+        ? '已填 API Key'
+        : llmLocal
+          ? '本机服务（无需 Key）'
+          : llmOk === true
+            ? '接口已验证'
+            : '未填 API Key';
       const stats = knowledgeStats;
       const rows = [
         {
           id: 'llm',
-          ok: Boolean(llm.baseUrl) && Boolean(llm.hasApiKey),
+          ok: llmReady,
           label: '大模型',
           detail: llm.baseUrl
-            ? `${llm.model || '未指定模型'} · ${llm.hasApiKey ? '已填 API Key' : '未填 API Key'}`
+            ? `${llm.model || '未指定模型'} · ${llmKeyDetail}`
             : '未配置接口地址',
-          why: '负责把召回内容润色成答案；不填也能用「纯本地召回」模式作答。',
+          why: '负责把召回内容润色成答案；本机服务可不填 Key，或切到「纯本地召回」模式。',
           action: 'models',
           actionLabel: '去配置',
           actionLabelOk: llmOk === false ? '' : '更改',
@@ -461,7 +455,11 @@ export default {
           </li>`,
         )
         .join('');
-      const firstRun = !state?.config?.llm?.hasApiKey;
+      const llmCfg = state?.config?.llm || {};
+      const llmReadyForStart =
+        Boolean(llmCfg.baseUrl) &&
+        (Boolean(llmCfg.hasApiKey) || isLoopbackUrl(llmCfg.baseUrl) || verifyResult?.status?.llm?.ok === true);
+      const firstRun = !llmReadyForStart;
       if (checkIntro) checkIntro.hidden = !firstRun;
       const verifyOk = verifyResult?.status?.asr?.ok === true && verifyResult?.status?.llm?.ok === true;
       if (checkStart) checkStart.hidden = !verifyOk;
@@ -472,7 +470,7 @@ export default {
       checkHint.textContent = verifyOk
         ? '自检通过：下一步可以点下方的「启动面试窗口」开始面试。'
         : firstRun
-          ? '首次使用：先在「模型配置」填好大模型 API Key，再回来点「一键自检」。'
+          ? '首次使用：先在「模型配置」配好大模型（本机服务可留空 Key），再回来点「一键自检」。'
           : verifyResult
             ? `上次自检：${formatTime(verifyResult.at)}`
             : '';
@@ -590,9 +588,14 @@ export default {
         await ctx.api.endEphemeralSession?.();
       } else if (sessionChoice !== 'current' && current.qaCount > 0) {
         const actionText = sessionChoice === 'new' ? '新建场次' : '切回历史场次';
-        const ok = window.confirm(
-          `当前场次「${current.title}」已有 ${current.qaCount} 题，${actionText}会结束它并清空当前上下文。继续？`,
-        );
+        const ok = ctx.bridge.confirm
+          ? await ctx.bridge.confirm({
+              title: actionText,
+              message: `当前场次「${current.title}」已有 ${current.qaCount} 题，${actionText}会结束它并清空当前上下文。继续？`,
+              confirmText: actionText,
+              cancelText: '取消',
+            })
+          : true;
         if (!ok) return false;
       }
       if (sessionChoice === 'new') {
@@ -776,9 +779,14 @@ export default {
             return;
           }
           if (!current.ephemeral && current.qaCount > 0) {
-            const ok = window.confirm(
-              `当前场次「${current.title}」已有 ${current.qaCount} 题，启动临时窗口会结束它。继续？`,
-            );
+            const ok = ctx.bridge.confirm
+              ? await ctx.bridge.confirm({
+                  title: '启动临时窗口',
+                  message: `当前场次「${current.title}」已有 ${current.qaCount} 题，启动临时窗口会结束它。继续？`,
+                  confirmText: '启动临时窗口',
+                  cancelText: '取消',
+                })
+              : true;
             if (!ok) return;
           }
           await ctx.api.newInterviewSession({ ephemeral: true, resetContext: true });

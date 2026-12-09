@@ -876,7 +876,7 @@ export async function runTestMode({
           fs.writeFileSync(bottomFile, bottom.toPNG());
 
           await mainWindow.webContents.executeJavaScript(
-            "document.getElementById('btnCloseSettings').click(); document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click(); true",
+            "document.getElementById('btnCloseSettings').click(); window.__ID_OVERLAY__.openHistory(); true",
           );
           await delay(350);
           const historyModal = await mainWindow.webContents.capturePage();
@@ -917,8 +917,6 @@ export async function runTestMode({
         const originalAsrAutoStart = getConfig().asr.autoStartLocal !== false;
         const originalAsrAutoStop = getConfig().asr.autoStopLocal !== false;
         const originalRememberRegion = getConfig().capture.rememberRegion !== false;
-        const originalUploadAnswerScreenshots =
-          getConfig().capture.uploadAnswerScreenshots === true;
         const originalHistoryEnabled = getConfig().history.enabled !== false;
         try {
           originalShortcuts = { ...getConfig().shortcuts };
@@ -939,7 +937,6 @@ export async function runTestMode({
             asrAutoStop: document.getElementById('asrAutoStopLocal').checked,
             rememberRegion: document.getElementById('captureRememberRegion').checked,
             saveScreenshots: document.getElementById('captureSaveScreenshots').checked,
-            uploadAnswerScreenshots: document.getElementById('captureUploadAnswerScreenshots').checked,
             historyEnabled: document.getElementById('historyEnabled').checked,
             networkLocalOnly: document.getElementById('networkLocalOnly').checked,
             visionReuseLlmKey: document.getElementById('visionReuseLlmKey').checked,
@@ -1003,7 +1000,6 @@ export async function runTestMode({
             document.getElementById('asrAutoStopLocal').checked = false;
             document.getElementById('captureRememberRegion').checked = false;
             document.getElementById('captureSaveScreenshots').checked = false;
-            document.getElementById('captureUploadAnswerScreenshots').checked = true;
             document.getElementById('historyEnabled').checked = false;
             document.getElementById('networkLocalOnly').checked = true;
             document.getElementById('visionReuseLlmKey').checked = true;
@@ -1039,7 +1035,6 @@ export async function runTestMode({
             asrAutoStop: document.getElementById('asrAutoStopLocal').checked,
             rememberRegion: document.getElementById('captureRememberRegion').checked,
             saveScreenshots: document.getElementById('captureSaveScreenshots').checked,
-            uploadAnswerScreenshots: document.getElementById('captureUploadAnswerScreenshots').checked,
             historyEnabled: document.getElementById('historyEnabled').checked,
             networkLocalOnly: document.getElementById('networkLocalOnly').checked,
             visionReuseLlmKey: document.getElementById('visionReuseLlmKey').checked,
@@ -1133,7 +1128,7 @@ export async function runTestMode({
             pillTitle: document.getElementById('serviceHealthPill').title
           })`);
           const historyUi = await mainWindow.webContents.executeJavaScript(`(async () => {
-            document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click();
+            window.__ID_OVERLAY__.openHistory();
             await new Promise((resolve) => setTimeout(resolve, 160));
             const opened = !document.getElementById('historyModal').hidden;
             const count = document.getElementById('historyCount').textContent;
@@ -1357,13 +1352,10 @@ export async function runTestMode({
               document.getElementById('llmModel').value = 'mock-gpt';
               document.getElementById('llmApiKey').value = 'mock-profile-key';
               document.getElementById('asrUrl').value = 'http://127.0.0.1:${verifyPort}/inference';
-              document.getElementById('serviceProfileName').value = '本地联调档';
-              document.getElementById('btnSaveServiceProfile').click();
-              for (let i = 0; i < 30; i += 1) {
-                if (document.querySelectorAll('#serviceProfileSelect option').length >= 2) break;
-                await new Promise((r) => setTimeout(r, 80));
-              }
-              const profileOptionsCount = document.querySelectorAll('#serviceProfileSelect option').length;
+              document.getElementById('btnSaveSettings').click();
+              await new Promise((r) => setTimeout(r, 300));
+              window.__ID_OVERLAY__.openSettings();
+              await new Promise((r) => setTimeout(r, 250));
 
               document.getElementById('btnVerifyServices').click();
               for (let i = 0; i < 40; i += 1) {
@@ -1392,11 +1384,10 @@ export async function runTestMode({
                 llmClass: document.getElementById('llmHealth').className
               };
 
-              const firstProfileOption = [...document.querySelectorAll('#serviceProfileSelect option')].find((o) => o.value);
-              if (firstProfileOption) {
-                document.getElementById('serviceProfileSelect').value = firstProfileOption.value;
-              }
-              document.getElementById('btnApplyServiceProfile').click();
+              document.getElementById('llmModel').value = 'mock-gpt';
+              document.getElementById('btnSaveSettings').click();
+              await new Promise((r) => setTimeout(r, 300));
+              window.__ID_OVERLAY__.openSettings();
               await new Promise((r) => setTimeout(r, 250));
               const restoredModel = document.getElementById('llmModel').value;
 
@@ -1431,7 +1422,6 @@ export async function runTestMode({
               return {
                 initialCandidate,
                 presetFill,
-                profileOptionsCount,
                 verifiedHealth,
                 badModelHealth,
                 restoredModel,
@@ -1757,7 +1747,6 @@ export async function runTestMode({
             savedUi.asrAutoStop === false &&
             savedUi.rememberRegion === false &&
             savedUi.saveScreenshots === false &&
-            savedUi.uploadAnswerScreenshots === true &&
             savedUi.historyEnabled === false &&
             savedUi.networkLocalOnly === true &&
             savedUi.visionReuseLlmKey === true &&
@@ -1777,7 +1766,6 @@ export async function runTestMode({
             tier2Ui?.presetFill?.llmBaseUrl === 'http://127.0.0.1:3425/v1' &&
             tier2Ui?.presetFill?.asrUrl === 'http://127.0.0.1:8080/inference' &&
             tier2Ui?.presetFill?.localOnly === true &&
-            tier2Ui?.profileOptionsCount >= 2 &&
             tier2Ui?.verifiedHealth?.llm?.startsWith('已验证') &&
             tier2Ui?.verifiedHealth?.llmClass === 'health up' &&
             tier2Ui?.verifiedHealth?.asr?.startsWith('已验证') &&
@@ -1848,7 +1836,6 @@ export async function runTestMode({
             deviceUi.asrAutoStart === originalAsrAutoStart &&
             deviceUi.asrAutoStop === originalAsrAutoStop &&
             deviceUi.rememberRegion === originalRememberRegion &&
-            deviceUi.uploadAnswerScreenshots === originalUploadAnswerScreenshots &&
             deviceUi.historyEnabled === originalHistoryEnabled &&
             config.audio.inputDeviceId === selectedDevice &&
             serviceUi.asr === '端口可达 12ms' &&
@@ -1908,7 +1895,7 @@ export async function runTestMode({
             typeof config.audio.partialTranscription === 'boolean' &&
             typeof config.audio.echoCancellation === 'boolean' &&
             config.capture.saveScreenshots === false &&
-            config.capture.uploadAnswerScreenshots === true &&
+            config.capture.uploadAnswerScreenshots === false &&
             config.network.localOnly === true &&
             config.vision.reuseLlmKey === true &&
             config.storage.screenshotRetentionDays === 3 &&
@@ -1994,7 +1981,7 @@ export async function runTestMode({
 
           mainWindow.showInactive();
           const ui = await mainWindow.webContents.executeJavaScript(`(async () => {
-            document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click();
+            window.__ID_OVERLAY__.openHistory();
             await new Promise((resolve) => setTimeout(resolve, 220));
             const opened = !document.getElementById('historyModal').hidden;
             const count = document.getElementById('historyCount').textContent;
@@ -2055,7 +2042,7 @@ export async function runTestMode({
               })),
             };
 
-            document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click();
+            window.__ID_OVERLAY__.openHistory();
             await new Promise((resolve) => setTimeout(resolve, 200));
             document.querySelectorAll('#historyList .history-item')[0]?.click();
             await new Promise((resolve) => setTimeout(resolve, 160));
@@ -2140,7 +2127,7 @@ export async function runTestMode({
             await window.api.toggleHistoryStar('${sessA.id}');
             document.getElementById('btnCloseHistoryFoot').click();
             await new Promise((resolve) => setTimeout(resolve, 100));
-            document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click();
+            window.__ID_OVERLAY__.openHistory();
             await new Promise((resolve) => setTimeout(resolve, 220));
             const sessionSelect = document.getElementById('historySessionFilter');
             const sessionOptionCount = sessionSelect ? sessionSelect.options.length : 0;
@@ -2156,7 +2143,7 @@ export async function runTestMode({
             document.getElementById('btnSwitchSession')?.click();
             await new Promise((resolve) => setTimeout(resolve, 180));
             const stateAfterSwitch = await window.api.getState();
-            document.getElementById('btnAnswerMore').click(); document.getElementById('btnHistory').click();
+            window.__ID_OVERLAY__.openHistory();
             await new Promise((resolve) => setTimeout(resolve, 200));
             document.getElementById('btnNewSession')?.click();
             await new Promise((resolve) => setTimeout(resolve, 200));

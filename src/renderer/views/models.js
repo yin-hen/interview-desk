@@ -44,7 +44,8 @@ export default {
       <section class="mp-host" id="mpModelsHost"></section>
 
       <div class="mp-footer">
-        <button class="pill" id="mpSave" type="button">保存连接设置</button>
+        <button class="ws-btn primary" id="mpSave" type="button">保存连接设置</button>
+        <button class="ws-btn" id="mpQuickVerify" type="button">验证接口</button>
         <span class="hint" id="mpSaveHint" role="status" aria-live="polite"></span>
       </div>`;
 
@@ -61,6 +62,7 @@ export default {
     const envText = container.querySelector('#mpEnvText');
     const envActions = container.querySelector('#mpEnvActions');
     const saveBtn = container.querySelector('#mpSave');
+    const quickVerifyBtn = container.querySelector('#mpQuickVerify');
     const saveHint = container.querySelector('#mpSaveHint');
     const host = container.querySelector('#mpModelsHost');
 
@@ -292,6 +294,32 @@ export default {
     updateBtn.addEventListener('click', () => void updatePreset());
     deleteBtn.addEventListener('click', () => void deletePreset());
     saveBtn.addEventListener('click', () => void saveConnections());
+    quickVerifyBtn?.addEventListener('click', async () => {
+      if (ctx.bridge.isSettingsDirty?.()) {
+        await saveConnections();
+        if (ctx.bridge.isSettingsDirty?.()) return;
+      }
+      quickVerifyBtn.disabled = true;
+      const orig = quickVerifyBtn.textContent;
+      quickVerifyBtn.textContent = '验证中…';
+      try {
+        const status = await ctx.api.verifyServices?.();
+        const llmOk = Boolean(status?.llm?.ok);
+        const asrOk = Boolean(status?.asr?.ok);
+        saveHint.classList.toggle('bad', !(llmOk && asrOk));
+        saveHint.textContent =
+          llmOk && asrOk
+            ? '验证通过：大模型与语音识别均可用'
+            : `大模型 ${llmOk ? '正常' : '异常'} · 语音识别 ${asrOk ? '正常' : '异常'}`;
+        ctx.toast(saveHint.textContent);
+      } catch (error) {
+        saveHint.classList.add('bad');
+        saveHint.textContent = `验证失败：${error.message}`;
+      } finally {
+        quickVerifyBtn.disabled = false;
+        quickVerifyBtn.textContent = orig;
+      }
+    });
 
     // 连接表单的未保存标记沿用 app.js 的 settingsDirty
     const markDirty = () => {
