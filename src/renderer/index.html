@@ -553,11 +553,11 @@
               <label class="mp-field"><span class="mp-label">模型</span><input id="asrModel" /><button class="pill small-pill" id="btnFetchAsrModels" type="button">获取可用模型</button></label>
               <label class="mp-field mp-short"><span class="mp-label">语言</span><input id="asrLanguage" /></label>
             </div>
-            <div class="mp-pair">
-              <label class="mp-field"><span class="mp-label">AppID</span><input id="asrAppId" placeholder="讯飞 appid；火山旧版控制台填 APP ID（新版留空）" /></label>
-              <label class="mp-field"><span class="mp-label">资源 ID</span><input id="asrResourceId" placeholder="火山 X-Api-Resource-Id，留空默认 volc.bigasr.sauc.duration" /></label>
+            <div class="mp-pair" id="asrExtraFieldsRow" hidden>
+              <label class="mp-field" id="asrAppIdField" hidden><span class="mp-label">AppID</span><input id="asrAppId" placeholder="讯飞 appid；火山旧版控制台填 APP ID（新版留空）" /></label>
+              <label class="mp-field" id="asrResourceIdField" hidden><span class="mp-label">资源 ID</span><input id="asrResourceId" placeholder="火山 X-Api-Resource-Id，留空默认 volc.bigasr.sauc.duration" /></label>
             </div>
-            <p class="hint mp-note">AppID / 资源 ID 只有讯飞与火山豆包实时需要：讯飞填控制台 appid（签名用 appid + API Key）；火山新版控制台只填 API Key，旧版再补 AppID 与资源 ID。</p>
+            <p class="hint mp-note" id="asrExtraFieldsHint" hidden>AppID / 资源 ID 只有讯飞与火山豆包实时需要：讯飞填控制台 appid（签名用 appid + API Key）；火山新版控制台只填 API Key，旧版再补 AppID 与资源 ID。</p>
             <p class="hint mp-note" id="asrModelsHint" role="status" aria-live="polite"></p>
           </fieldset>
 

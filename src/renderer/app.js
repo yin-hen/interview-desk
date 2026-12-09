@@ -2467,6 +2467,23 @@ function updateAsrProtocolUi(configOverride = null) {
 
   const resolved = resolveAsrProtocol(draftAsr);
   const realtime = isRealtimeAsrConfig(draftAsr);
+  const showAppId = resolved === 'xfyun-realtime' || resolved === 'volcengine-realtime';
+  const showResourceId = resolved === 'volcengine-realtime';
+  const extraRow = $('asrExtraFieldsRow');
+  const appIdField = $('asrAppIdField');
+  const resourceIdField = $('asrResourceIdField');
+  const extraHint = $('asrExtraFieldsHint');
+  if (extraRow) extraRow.hidden = !showAppId;
+  if (appIdField) appIdField.hidden = !showAppId;
+  if (resourceIdField) resourceIdField.hidden = !showResourceId;
+  if (extraHint) {
+    extraHint.hidden = !showAppId;
+    if (resolved === 'xfyun-realtime') {
+      extraHint.textContent = '讯飞实时（实验性）需要填写控制台 AppID（签名使用 AppID + API Key）。';
+    } else if (resolved === 'volcengine-realtime') {
+      extraHint.textContent = '火山豆包实时（实验性）：新版控制台只填 API Key；旧版需补填 AppID 与资源 ID（留空默认 volc.bigasr.sauc.duration）。';
+    }
+  }
   if (urlInput) {
     urlInput.placeholder = realtime ? 'wss:// 实时地址，或服务商 Base URL' : 'http://127.0.0.1:8080/inference';
   }
@@ -2500,7 +2517,7 @@ function updateAsrProtocolUi(configOverride = null) {
     }
     banner.className = experimentalNote ? 'asr-protocol-banner ok exp' : 'asr-protocol-banner ok';
     banner.textContent = `${asrProtocolShortLabel(resolved)}将连接：${setup.wsUrl}${
-      unsaved ? '（已修改，请点击右下角“保存”后生效）' : '（配置格式有效，可直接收音或在“模型与简历”点击“验证接口”）'
+      unsaved ? '（已修改，请点击下方“保存连接设置”后生效）' : '（配置格式有效，可直接收音或点击下方“验证接口”）'
     }${experimentalNote ? ` ${experimentalNote}` : ''}`;
     return;
   }

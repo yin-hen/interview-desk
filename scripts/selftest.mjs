@@ -4205,6 +4205,19 @@ await check('结构精简：合并服务配置档、移除面试会议页与截�
   assert.ok(app.includes("window.api.openWorkspace('history')"));
   assert.ok(!html.includes('id="captureUploadAnswerScreenshots"') && !html.includes('id="uploadMode"'));
 });
+await check('默认百炼实时 ASR、AppID/资源 ID 按协议显隐与窗口图标绑定', () => {
+  const html = srcText('../src/renderer/index.html');
+  const app = srcText('../src/renderer/app.js');
+  const win = srcText('../src/main/windows.mjs');
+  assert.equal(DEFAULT_CONFIG.asr.protocol, 'dashscope-realtime');
+  assert.equal(DEFAULT_CONFIG.asr.model, 'qwen3-asr-flash-realtime');
+  assert.ok(DEFAULT_CONFIG.asr.url.includes('dashscope.aliyuncs.com'));
+  assert.ok(html.includes('id="asrExtraFieldsRow" hidden'));
+  assert.ok(html.includes('id="asrAppIdField" hidden') && html.includes('id="asrResourceIdField" hidden'));
+  assert.ok(app.includes("resolved === 'xfyun-realtime' || resolved === 'volcengine-realtime'"));
+  assert.ok(app.includes("const showResourceId = resolved === 'volcengine-realtime'"));
+  assert.ok(win.includes('icon: appIconPath'));
+});
 
 const failed = checks.filter((item) => !item.ok);
 for (const item of checks) {

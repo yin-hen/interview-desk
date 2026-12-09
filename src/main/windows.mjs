@@ -10,6 +10,13 @@ const MIN_HEIGHT = 300;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rendererDir = path.join(here, '..', 'renderer');
 const preloadDir = path.join(here, '..', 'preload');
+const appIconPath = path.join(
+  here,
+  '..',
+  '..',
+  'assets',
+  process.platform === 'win32' ? 'icon.ico' : 'icon.png',
+);
 
 export function applyWindowFlags(win, state) {
   if (!win || win.isDestroyed()) return;
@@ -44,6 +51,7 @@ export function createMainWindow(config) {
   const bounds = visibleBounds(config.window.bounds);
   const win = new BrowserWindow({
     ...bounds,
+    icon: appIconPath,
     minWidth: Math.min(MIN_WIDTH, bounds.width),
     minHeight: Math.min(MIN_HEIGHT, bounds.height),
     frame: false,
@@ -84,6 +92,7 @@ export function createWorkspaceWindow({ view = '', backgroundColor = '#faf9f5' }
   const win = new BrowserWindow({
     width,
     height,
+    icon: appIconPath,
     minWidth: Math.min(WORKSPACE_MIN_WIDTH, width),
     minHeight: Math.min(WORKSPACE_MIN_HEIGHT, height),
     x: area.x + Math.max(0, Math.round((area.width - width) / 2)),

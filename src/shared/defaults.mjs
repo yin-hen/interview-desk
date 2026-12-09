@@ -79,12 +79,12 @@ export const DEFAULT_CONFIG = {
     // 环境变量授权表：{ 变量名: true }。只有在这里明确授权的变量才会被读入内存
   },
   asr: {
-    protocol: 'auto',
-    url: 'https://api.openai.com/v1/audio/transcriptions',
+    protocol: 'dashscope-realtime',
+    url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     apiKey: '',
     apiKeyOrigin: '',
     apiKeyEnv: '',
-    model: 'whisper-1',
+    model: 'qwen3-asr-flash-realtime',
     appId: '',
     resourceId: '',
     language: 'zh',

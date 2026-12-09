@@ -185,3 +185,6 @@ fieldset[data-models-section] > .asr-protocol-banner {
 fieldset[data-models-section] .mp-note.bad {
   color: var(--bad, #c64545);
 }
+fieldset[data-models-section] [hidden] {
+  display: none !important;
+}
