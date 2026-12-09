@@ -127,6 +127,8 @@ let activeAnswerId = 0;
 let answerBuffer = '';
 let lastAskedQuestion = '';
 let pendingTranscriptItem = null;
+// 回答模式保存期间不把状态推送回写下拉（悬浮窗下拉与「面试设置」面板共用）
+let answerModeSaving = 0;
 let bankAddedAnswerId = 0;
 const restoredEntriesByRow = new WeakMap();
 const savedRestoredRows = new WeakSet();
@@ -1350,13 +1352,16 @@ function applyState(next) {
   if (!els.historyModal?.hidden) renderHistoryObserver();
 }
 
-function renderAnswerModeSelect(config, modeChanged) {
+function renderAnswerModeSelect(config, modeChanged, force = false) {
   const mode = normalizeAnswerMode(config?.llm?.answerMode);
-  els.answerModeSelect.value = mode;
-  els.answerModeSelect.title = ANSWER_MODES[mode].description;
+  const overlaySelect = els.answerModeSelect;
+  const settingsSelect = $('llmAnswerMode');
+  if (force || (answerModeSaving === 0 && document.activeElement !== overlaySelect)) overlaySelect.value = mode;
+  overlaySelect.title = ANSWER_MODES[normalizeAnswerMode(overlaySelect.value || mode)].description;
   $('settingsAnswerModeValue').value = answerModeOptionLabel(mode);
-  if (WORKSPACE_MODE || modeChanged || els.settings.hidden) {
-    $('llmAnswerMode').value = mode;
+  if ((WORKSPACE_MODE || modeChanged || els.settings.hidden) &&
+      (force || document.activeElement !== settingsSelect)) {
+    settingsSelect.value = mode;
     $('llmAnswerModeHelp').textContent = ANSWER_MODES[mode].description;
   }
 }
@@ -3267,6 +3272,7 @@ function renderTranscriptItemContent(
     mergedCount = 1,
     history = false,
     historyAt = '',
+    reask = false,
   } = {},
 ) {
   const classes = ['qitem'];
@@ -3322,6 +3328,7 @@ function renderTranscriptItemContent(
   const historyTag = history
     ? `<span class="meta history">历史${historyAt ? ` · ${escapeHtml(formatHistoryTime(historyAt))}` : ''}</span>`
     : '';
+  const reaskTag = reask ? '<span class="meta reask">重答</span>' : '';
   const elapsedTag = elapsedMs
     ? `<span class="meta">${(elapsedMs / 1000).toFixed(1)}s</span>`
     : '';
@@ -3333,7 +3340,7 @@ function renderTranscriptItemContent(
   const question = history
     ? `<button class="qitem-history-question" type="button" title="查看历史答案">${escapeHtml(text)}</button>`
     : escapeHtml(text);
-  p.innerHTML = `${question}${historyTag}${sourceTag}${mergingTag}${mergedTag}${filteredTag}${elapsedTag}${actions}`;
+  p.innerHTML = `${question}${historyTag}${reaskTag}${sourceTag}${mergingTag}${mergedTag}${filteredTag}${elapsedTag}${actions}`;
 }
 
 function addTranscript(text, elapsedMs, options = {}) {
@@ -4668,13 +4675,17 @@ function bind() {
   }
   els.answerModeSelect?.addEventListener('change', async () => {
     const answerMode = normalizeAnswerMode(els.answerModeSelect.value);
+    answerModeSaving += 1;
     try {
       await window.api.saveConfig({ llm: { answerMode } });
       toast(`已切换：${ANSWER_MODES[answerMode].shortLabel}`);
     } catch (error) {
-      renderAnswerModeSelect(state?.config, true);
-      syncOverlaySettings();
       toast(`切换失败：${error.message}`);
+    } finally {
+      answerModeSaving = Math.max(0, answerModeSaving - 1);
+      // 保存结束后（含失败回滚）按配置重写一次下拉与面板
+      renderAnswerModeSelect(state?.config, true, true);
+      syncOverlaySettings(true);
     }
   });
   $('audioCaptureMode')?.addEventListener('change', async () => {
@@ -5912,11 +5923,15 @@ function subscribe() {
     const pending = pendingTranscriptItem;
     pendingTranscriptItem = null;
     const matchesQuestion = (item) => item?.dataset.text?.trim() === asked;
+    // 在历史题目上点「作答」：不复用那一行（它绑着旧答案），新起一行并标「重答」
+    const reask = Boolean(
+      payload?.source === 'manual' && pending?.isConnected && restoredEntriesByRow.has(pending) && matchesQuestion(pending),
+    );
     const transcriptItem = asked && (
       (payload?.source === 'manual' && pending?.isConnected && !restoredEntriesByRow.has(pending) && matchesQuestion(pending) ? pending : null) ||
       Array.from(els.transcript.querySelectorAll('.qitem[data-text]:not(.history)')).findLast((item) =>
         matchesQuestion(item) && (!payload?.audioChannel || item.dataset.source === payload.audioChannel),
-      ) || addTranscript(asked, 0)
+      ) || addTranscript(asked, 0, reask ? { reask: true } : {})
     );
     markCurrentTranscriptItem(transcriptItem || null);
     streaming = true;
@@ -6261,7 +6276,7 @@ function createWorkspaceBridge() {
 }
 
 // 悬浮窗「面试设置」面板：三个模式复用已有隐藏控件的 change 处理器（不重复保存逻辑），只多一个录音开关
-function syncOverlaySettings() {
+function syncOverlaySettings(force = false) {
   if (WORKSPACE_MODE) return;
   const panel = $('overlaySettings');
   if (!panel) return;
@@ -6274,8 +6289,8 @@ function syncOverlaySettings() {
   const answer = $('ovAnswerMode');
   if (answer) {
     const mode = normalizeAnswerMode(cfg.llm?.answerMode);
-    answer.value = mode;
-    $('ovAnswerModeHelp').textContent = ANSWER_MODES[mode].description;
+    if (force || (answerModeSaving === 0 && document.activeElement !== answer)) answer.value = mode;
+    $('ovAnswerModeHelp').textContent = ANSWER_MODES[normalizeAnswerMode(answer.value || mode)].description;
   }
   const candidate = $('ovCandidate');
   const source = els.candidateSelect;

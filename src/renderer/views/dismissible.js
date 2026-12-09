@@ -18,18 +18,26 @@ function writeDismissed(map) {
   }
 }
 
+// 先把「已关闭」记录写回 localStorage，再逐个派发 notes:change：
+// 页头的「ⓘ 说明」按钮是按 localStorage 判断有没有被关掉的说明，
+// 如果先派发事件再写，监听方读到的还是旧状态，按钮会一直亮着。
 function showNotes(boxes) {
   const dismissed = readDismissed();
   for (const box of boxes) {
     box.hidden = false;
     delete dismissed[box.dataset.noteId];
-    box.dispatchEvent(new Event('notes:change', { bubbles: true }));
   }
   writeDismissed(dismissed);
+  for (const box of boxes) {
+    box.dispatchEvent(new Event('notes:change', { bubbles: true }));
+  }
 }
 
+// 「已关闭」只看 localStorage 里的记录：说明框也可能因为别的状态被隐藏（例如内容为空），
+// 那不算用户关掉的，不该出现在页头的「ⓘ 说明」里，也不该被 reopenNotes 重新打开。
 export function dismissedNotes(root) {
-  return Array.from(root.querySelectorAll('[data-note-id][hidden]'));
+  const dismissed = readDismissed();
+  return Array.from(root.querySelectorAll('[data-note-id]')).filter((box) => Boolean(dismissed[box.dataset.noteId]));
 }
 
 export function reopenNotes(root) {
@@ -46,7 +54,7 @@ export function applyDismissible(root) {
   for (const box of boxes) {
     const id = box.dataset.noteId;
     if (!id) continue;
-    box.hidden = Boolean(dismissed[id]);
+    if (dismissed[id]) box.hidden = true;
     if (box.querySelector('.note-close')) continue;
     box.classList.add('note-box');
     const button = document.createElement('button');

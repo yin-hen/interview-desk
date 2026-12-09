@@ -493,6 +493,10 @@ export default {
       if (act === 'section') return toggleSection(id, button.dataset.section);
       if (act === 'replay') return replay(id);
       if (act === 'practice') {
+        if (audioBusy()) {
+          ctx.toast('正在收音，请先停止收音再开始练习');
+          return;
+        }
         closePractice?.();
         closePractice = openPractice(container, ctx, state.sessions.find((session) => session.id === id), button);
         return;
@@ -681,6 +685,10 @@ export default {
 
     const materialsButton = $('srPracticeMaterials');
     materialsButton.addEventListener('click', () => {
+      if (audioBusy()) {
+        ctx.toast('正在收音，请先停止收音再开始练习');
+        return;
+      }
       closePractice?.();
       closePractice = openPractice(container, ctx, null, materialsButton);
     });

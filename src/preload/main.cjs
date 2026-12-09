@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('api', {
   practiceReference: (id) => ipcRenderer.invoke('practice:reference', id),
   transcribePracticeAnswer: (audio) => ipcRenderer.invoke('practice:transcribe', audio),
   reviewPracticeAnswer: (options) => ipcRenderer.invoke('practice:feedback', options),
+  exportPracticeRecord: (options) => ipcRenderer.invoke('practice:export', options),
   cancelPracticeRequest: () => ipcRenderer.invoke('practice:cancel'),
   toggleHistoryStar: (id) => ipcRenderer.invoke('history:toggle-star', id),
   deleteHistory: (id) => ipcRenderer.invoke('history:delete', id),

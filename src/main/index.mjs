@@ -2914,6 +2914,7 @@ function trustedOn(channel, getWindow, expectedUrl, handler) {
 function registerPracticeIpc() {
   let job = null;
   const generatedByWorkspace = new WeakMap();
+  const PRACTICE_EXPORT_MAX_CHARS = 200000;
   function findQuestion(sender, id) {
     if (typeof id !== 'string' || id.length > 120) return null;
     const generated = generatedByWorkspace.get(sender)?.get(id);
@@ -2988,6 +2989,23 @@ function registerPracticeIpc() {
         reference: await practiceReference(question.text, getConfig()),
       }),
     }), '暂时无法生成反馈，请检查大模型配置后重试。');
+  });
+  handle('export', async (_event, options) => {
+    const { markdown = '', filename = '' } = options || {};
+    if (typeof markdown !== 'string' || !markdown.trim() || markdown.length > PRACTICE_EXPORT_MAX_CHARS) {
+      return { ok: false, error: '没有可导出的练习记录' };
+    }
+    const stamp = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+    const fallback = `interview-assistant-practice-${stamp}.md`;
+    const safeName = String(filename || fallback).replace(/[\\/:*?"<>|]/g, '_').slice(0, 80) || fallback;
+    const target = await dialog.showSaveDialog(mainWindow, {
+      title: '导出练习记录',
+      defaultPath: safeName,
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (target.canceled || !target.filePath) return { ok: false, cancelled: true };
+    fs.writeFileSync(target.filePath, markdown, 'utf8');
+    return { ok: true, filePath: target.filePath };
   });
   handle('cancel', (event) => {
     generatedByWorkspace.delete(event.sender);

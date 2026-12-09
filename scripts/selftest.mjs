@@ -4135,6 +4135,60 @@ await check('connection forms use label-left grid and compact combobox font', ()
   assert.ok(combobox.includes('const ROW_HEIGHT = 30;'));
 });
 
+// 审查后修复：回答模式保存守卫、练习收音守卫、录音倒计时、复盘工具、重答标记、说明框状态、AudioWorklet
+const srcText = (relative) => fs.readFileSync(new URL(relative, import.meta.url), 'utf8');
+await check('回答模式保存期间不回写下拉（主页与悬浮窗）', () => {
+  const home = srcText('../src/renderer/views/home.js');
+  const app = srcText('../src/renderer/app.js');
+  assert.ok(home.includes('let answerModeSaving = 0;'));
+  assert.ok(home.includes('if (!answerModeSaving && (force || document.activeElement !== answerSel)) answerSel.value = mode;'));
+  assert.ok(app.includes('let answerModeSaving = 0;'));
+  assert.ok(app.includes('function renderAnswerModeSelect(config, modeChanged, force = false)'));
+  assert.ok(app.includes('function syncOverlaySettings(force = false)'));
+  assert.ok(app.includes('syncOverlaySettings(true)'));
+});
+await check('练习入口与练习录音都有收音守卫', () => {
+  const history = srcText('../src/renderer/views/history.js');
+  const practice = srcText('../src/renderer/views/practice.js');
+  assert.equal((history.match(/正在收音，请先停止收音再开始练习/g) || []).length, 2);
+  assert.ok(practice.includes('面试正在收音，为避免抢麦克风，练习录音已停用'));
+});
+await check('练习录音有倒计时与到上限提示，并优先用 AudioWorklet', () => {
+  const practice = srcText('../src/renderer/views/practice.js');
+  const audio = srcText('../src/renderer/views/practice-audio.js');
+  assert.ok(practice.includes('剩余 ${Math.max(0, PRACTICE_MAX_SECONDS - whole)} 秒'));
+  assert.ok(practice.includes('已到 ${PRACTICE_MAX_SECONDS} 秒上限，录音已自动结束。'));
+  assert.ok(audio.includes('onProgress'));
+  assert.ok(audio.includes('audioWorklet.addModule'));
+  assert.ok(audio.includes("new URL('./practice-capture-worklet.js', import.meta.url)"), 'worklet 模块应从同目录文件加载');
+  assert.ok(!audio.includes('createObjectURL'), 'CSP 只允许 self 脚本，不能用 Blob URL 加载 worklet');
+  const worklet = srcText('../src/renderer/views/practice-capture-worklet.js');
+  assert.ok(worklet.includes("registerProcessor('practice-capture', PracticeCaptureProcessor);"));
+  assert.ok(audio.includes('createScriptProcessor'), 'AudioWorklet 不可用时应退回 ScriptProcessor');
+});
+await check('练习复盘：重新选资料、保留上次录音、全部反馈与导出', () => {
+  const practice = srcText('../src/renderer/views/practice.js');
+  const preload = srcText('../src/preload/main.cjs');
+  const main = srcText('../src/main/index.mjs');
+  assert.ok(practice.includes('data-practice="reselect"'));
+  assert.ok(practice.includes('data-practice="feedback-all"'));
+  assert.ok(practice.includes('data-practice="export"'));
+  assert.ok(practice.includes('previousAudio: attempts[index]?.audio || null'));
+  assert.ok(practice.includes('data-play-key="previous"'));
+  assert.ok(preload.includes("exportPracticeRecord: (options) => ipcRenderer.invoke('practice:export', options)"));
+  assert.ok(main.includes("handle('export', async (_event, options) =>"));
+});
+await check('历史题目重答标记与说明框关闭状态', () => {
+  const app = srcText('../src/renderer/app.js');
+  const dismissible = srcText('../src/renderer/views/dismissible.js');
+  const css = srcText('../src/renderer/style.css');
+  assert.ok(app.includes('const reaskTag = reask ?'));
+  assert.ok(app.includes('addTranscript(asked, 0, reask ? { reask: true } : {})'));
+  assert.ok(css.includes('.qitem .meta.reask'));
+  assert.ok(!dismissible.includes("querySelectorAll('[data-note-id][hidden]')"));
+  assert.ok(dismissible.includes('Boolean(dismissed[box.dataset.noteId])'));
+});
+
 const failed = checks.filter((item) => !item.ok);
 for (const item of checks) {
   console.log(`${item.ok ? 'PASS' : 'FAIL'}  ${item.name}${item.ok ? '' : ` — ${item.error}`}`);

@@ -33,16 +33,20 @@ export function openPractice(container, ctx, session, opener) {
   let retainedAudio = null;
   let recordingDraft = null;
   let stopPlayback = null;
+  let playingKey = '';
+  let autoStopped = false;
+  let recordingSeconds = 0;
+  const references = [];
   let busy = false;
   let generation = 0;
 
   function close() {
     if (signal.aborted) return;
     lifetime.abort();
-    stopPlayback?.();
-    stopPlayback = null;
+    stopAudioPlayback();
     attempts = [];
     questions = [];
+    references.length = 0;
     retainedAudio = null;
     recordingDraft = null;
     recording = null;
@@ -155,21 +159,25 @@ export function openPractice(container, ctx, session, opener) {
     reviewing = true;
     retrying = false;
     index = nextIndex;
-    stopPlayback?.();
-    stopPlayback = null;
+    stopAudioPlayback();
     const active = ++generation;
     const question = questions[index];
     const attempt = attempts[index];
     status.textContent = '';
     body.innerHTML = `
-      <div class="practice-review-title"><h3 tabindex="-1">练习复盘</h3><span class="hint">已作答 ${attempts.filter(Boolean).length} / ${questions.length} 题</span></div>
+      <div class="practice-review-title"><h3 tabindex="-1">练习复盘</h3><span class="hint">已作答 ${attempts.filter(Boolean).length} / ${questions.length} 题</span>
+        <span class="practice-review-tools">
+          <button class="link" type="button" data-practice="feedback-all">生成全部反馈</button>
+          <button class="link" type="button" data-practice="export">导出练习记录</button>
+        </span></div>
       <div class="practice-questions" aria-label="选择复盘题目">${questions.map((_, number) =>
         `<button class="ws-btn" type="button" data-practice="select" data-index="${number}" aria-pressed="${number === index}">第 ${number + 1} 题${attempts[number] ? '' : ' · 跳过'}</button>`).join('')}</div>
       <h4>${esc(question.text)}</h4>
       <section class="practice-card"><h4>你的回答</h4><p class="practice-text">${esc(attempt?.answer || '已跳过这道题')}</p>
-        ${attempt?.audio ? '<button class="link" type="button" data-practice="play">播放录音</button>' : ''}
+        ${attempt?.audio ? '<button class="link" type="button" data-practice="play" data-play-key="current">播放本次录音</button>' : ''}
       </section>
-      <details class="practice-card" ${attempt?.previous ? '' : 'hidden'}><summary>上一次回答</summary><p class="practice-text">${esc(attempt?.previous)}</p></details>
+      <details class="practice-card" ${attempt?.previous ? '' : 'hidden'}><summary>上一次回答</summary><p class="practice-text">${esc(attempt?.previous)}</p>
+        ${attempt?.previousAudio ? '<button class="link" type="button" data-practice="play" data-play-key="previous">播放上次录音</button>' : ''}</details>
       ${question.source ? `<section class="practice-card practice-source"><h4>出题依据 · ${esc(question.source.title)}</h4>
         <blockquote class="practice-text">${esc(question.source.quote)}</blockquote></section>` : ''}
       <section class="practice-card"><h4>题库参考</h4><p class="practice-reference practice-text">正在查找题库…</p></section>
@@ -177,15 +185,118 @@ export function openPractice(container, ctx, session, opener) {
         <p class="hint">生成反馈会将题目、文字回答${question.source ? '、出题依据' : ''}和匹配到的题库参考发给当前配置的大模型。</p>
         <button class="link" type="button" data-practice="feedback">${attempt.feedback?.length ? '重新生成反馈' : '生成反馈'}</button>
       </section>` : ''}
-      <footer><button class="ws-btn primary" type="button" data-practice="retry">重练此题</button></footer>`;
+      <footer>
+        ${session ? '' : '<button class="link" type="button" data-practice="reselect">重新选择资料</button>'}
+        <button class="ws-btn primary" type="button" data-practice="retry">重练此题</button>
+      </footer>`;
     if (attempt?.feedback) renderFeedback(attempt.feedback);
+    syncReviewTools();
     body.querySelector('h3').focus();
     void ctx.api.practiceReference(question.id).then((reference) => {
       if (signal.aborted || active !== generation) return;
+      references[index] = reference || '';
       body.querySelector('.practice-reference').textContent = reference || '题库中暂无匹配的参考答案。';
     }).catch(() => {
       if (!signal.aborted && active === generation) body.querySelector('.practice-reference').textContent = '暂时无法读取题库。';
     });
+  }
+
+  function stopAudioPlayback() {
+    stopPlayback?.();
+    stopPlayback = null;
+    playingKey = '';
+  }
+
+  function syncPlayButtons() {
+    for (const button of body.querySelectorAll('[data-practice="play"]')) {
+      const key = button.dataset.playKey || 'current';
+      button.textContent = playingKey === key ? '停止播放' : key === 'previous' ? '播放上次录音' : '播放本次录音';
+    }
+  }
+
+  function syncReviewTools() {
+    const missing = attempts.filter((item) => item && !item.feedback?.length).length;
+    const all = body.querySelector('[data-practice="feedback-all"]');
+    if (all) {
+      all.disabled = !missing;
+      all.textContent = missing ? `生成全部反馈（${missing}）` : '生成全部反馈';
+    }
+    const single = body.querySelector('[data-practice="feedback"]');
+    if (single) single.textContent = attempts[index]?.feedback?.length ? '重新生成反馈' : '生成反馈';
+  }
+
+  async function feedbackAll() {
+    const pending = questions
+      .map((_, number) => number)
+      .filter((number) => attempts[number] && !attempts[number].feedback?.length);
+    if (!pending.length) {
+      status.textContent = '已作答的题目都有反馈了。';
+      return;
+    }
+    let failed = 0;
+    for (const [position, number] of pending.entries()) {
+      setBusy(true, `正在生成反馈…（${position + 1} / ${pending.length}）`);
+      try {
+        const result = await ctx.api.reviewPracticeAnswer({ id: questions[number].id, answer: attempts[number].answer });
+        if (signal.aborted) return;
+        if (result.ok) attempts[number].feedback = result.feedback;
+        else failed += 1;
+      } catch {
+        if (signal.aborted) return;
+        failed += 1;
+      }
+      if (reviewing && number === index) renderFeedback(attempts[number].feedback || []);
+    }
+    if (signal.aborted) return;
+    setBusy(false, failed ? `有 ${failed} 道题的反馈生成失败，可单独重试。` : `已生成 ${pending.length} 道题的反馈。`);
+    if (reviewing) {
+      if (attempts[index]?.feedback) renderFeedback(attempts[index].feedback);
+      syncReviewTools();
+      body.querySelector('[data-practice="feedback-all"]')?.focus();
+    }
+  }
+
+  function buildExportMarkdown() {
+    const lines = [
+      '# 模拟面试练习记录',
+      '',
+      `- 题目来源：${session ? `场次「${session.title || ''}」` : '根据资料出题'}`,
+      `- 已作答 ${attempts.filter(Boolean).length} / ${questions.length} 题`,
+      `- 导出时间：${new Date().toLocaleString('zh-CN')}`,
+      '',
+    ];
+    questions.forEach((question, number) => {
+      const attempt = attempts[number];
+      lines.push(`## 第 ${number + 1} 题：${question.text}`, '');
+      if (question.source) lines.push(`> 出题依据（《${question.source.title}》）：${question.source.quote}`, '');
+      if (references[number]) lines.push('### 题库参考', '', references[number], '');
+      if (!attempt) {
+        lines.push('（已跳过）', '');
+        return;
+      }
+      lines.push('### 你的回答', '', attempt.answer, '');
+      if (attempt.previous) lines.push('### 上一次回答', '', attempt.previous, '');
+      if (attempt.feedback?.length) {
+        lines.push('### 反馈', '');
+        for (const { quote, suggestion } of attempt.feedback) lines.push(`> ${quote}`, '', `- ${suggestion}`, '');
+      }
+    });
+    return lines.join('\n');
+  }
+
+  async function exportRecord() {
+    setBusy(true, '正在导出…');
+    try {
+      const result = await ctx.api.exportPracticeRecord({
+        markdown: buildExportMarkdown(),
+        filename: `模拟面试练习记录-${new Date().toISOString().slice(0, 10)}.md`,
+      });
+      if (signal.aborted) return;
+      if (result?.ok) setBusy(false, `已导出到 ${result.filePath}`);
+      else setBusy(false, result?.cancelled ? '已取消导出。' : result?.error || '导出失败。');
+    } catch {
+      if (!signal.aborted) setBusy(false, '导出失败。');
+    }
   }
 
   function renderFeedback(items) {
@@ -227,6 +338,9 @@ export function openPractice(container, ctx, session, opener) {
     if (recording) {
       const audio = recording.stop();
       recording = null;
+      const autoStoppedNow = autoStopped;
+      autoStopped = false;
+      recordingSeconds = 0;
       button.textContent = '重新录音';
       if (!audio.byteLength) { status.textContent = '录音时间太短，请重试。'; syncAnswerControls(); return; }
       setBusy(true, '正在转写…');
@@ -251,16 +365,36 @@ export function openPractice(container, ctx, session, opener) {
       } finally {
         if (!signal.aborted) {
           if (message && !retainedAudio && !text.value.trim()) retainedAudio = audio;
-          setBusy(false, message);
+          const notice = autoStoppedNow ? `已到 ${PRACTICE_MAX_SECONDS} 秒上限，录音已自动结束。` : '';
+          setBusy(false, [message, notice].filter(Boolean).join(' '));
         }
       }
       if (!signal.aborted) body.querySelector(recordingDraft ? '[data-practice="discard-recording"]' : 'textarea').focus();
       return;
     }
+    const interviewAudio = ctx.getState()?.audio;
+    if (interviewAudio?.active || interviewAudio?.restartPending) {
+      status.textContent = '面试正在收音，为避免抢麦克风，练习录音已停用。请先停止收音。';
+      return;
+    }
     setBusy(true, '正在打开麦克风…');
+    autoStopped = false;
+    recordingSeconds = 0;
     try {
-      recording = await capturePracticeAudio({ deviceId: ctx.getState()?.config?.audio?.inputDeviceId, signal,
-        onLimit: () => void toggleRecording(button) });
+      recording = await capturePracticeAudio({
+        deviceId: ctx.getState()?.config?.audio?.inputDeviceId,
+        signal,
+        onLimit: () => {
+          autoStopped = true;
+          void toggleRecording(button);
+        },
+        onProgress: (seconds) => {
+          const whole = Math.floor(seconds);
+          if (!recording || whole === recordingSeconds) return;
+          recordingSeconds = whole;
+          button.textContent = `结束录音并转写 · 剩余 ${Math.max(0, PRACTICE_MAX_SECONDS - whole)} 秒`;
+        },
+      });
       button.textContent = '结束录音并转写';
       setBusy(false, '正在录音');
     } catch {
@@ -280,6 +414,7 @@ export function openPractice(container, ctx, session, opener) {
         attempt.feedback = result.feedback;
         renderFeedback(attempt.feedback);
         if (attempt.feedback.length) body.querySelector('[data-practice="feedback"]').textContent = '重新生成反馈';
+        syncReviewTools();
       } else message = result.error;
     } catch {
       message = '生成反馈失败，请重试。';
@@ -311,30 +446,52 @@ export function openPractice(container, ctx, session, opener) {
       resolveRecordingDraft(action === 'accept-recording');
     }
     if (action === 'feedback') void feedback();
+    if (action === 'feedback-all') void feedbackAll();
+    if (action === 'export') void exportRecord();
+    if (action === 'reselect') {
+      stopAudioPlayback();
+      preparing = true;
+      reviewing = false;
+      retrying = false;
+      questions = [];
+      attempts = [];
+      references.length = 0;
+      index = 0;
+      retainedAudio = null;
+      recordingDraft = null;
+      ++generation;
+      void showMaterials();
+      return;
+    }
     if (action === 'select') showReview(Number(button.dataset.index));
     if (action === 'cancel-retry') showReview();
     if (action === 'retry') {
       reviewing = false;
       retrying = true;
       ++generation;
-      stopPlayback?.();
-      stopPlayback = null;
+      stopAudioPlayback();
       renderQuestion();
     }
     if (action === 'play') {
-      if (stopPlayback) {
-        stopPlayback();
-        stopPlayback = null;
-        button.textContent = '播放录音';
+      const key = button.dataset.playKey || 'current';
+      if (playingKey === key) {
+        stopAudioPlayback();
+        syncPlayButtons();
       } else {
-        button.textContent = '停止播放';
+        const audio = key === 'previous' ? attempts[index]?.previousAudio : attempts[index]?.audio;
+        if (!audio) return;
+        stopAudioPlayback();
+        playingKey = key;
+        syncPlayButtons();
         try {
-          stopPlayback = playPracticeAudio(attempts[index].audio, () => {
+          stopPlayback = playPracticeAudio(audio, () => {
             stopPlayback = null;
-            button.textContent = '播放录音';
+            playingKey = '';
+            syncPlayButtons();
           });
         } catch {
-          button.textContent = '播放录音';
+          stopAudioPlayback();
+          syncPlayButtons();
           status.textContent = '无法播放录音。';
         }
       }
@@ -345,7 +502,12 @@ export function openPractice(container, ctx, session, opener) {
       if (recordingDraft) return;
       const answer = body.querySelector('textarea').value.trim();
       if (!answer) return;
-      attempts[index] = { answer, audio: retainedAudio, previous: attempts[index]?.answer || '' };
+      attempts[index] = {
+        answer,
+        audio: retainedAudio,
+        previous: attempts[index]?.answer || '',
+        previousAudio: attempts[index]?.audio || null,
+      };
     }
     if (retrying || index === questions.length - 1) showReview(retrying ? index : Math.max(0, attempts.findIndex(Boolean)));
     else { index += 1; renderQuestion(); }

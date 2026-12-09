@@ -53,3 +53,4 @@
 .practice-text, .practice-feedback { white-space: pre-wrap; overflow-wrap: anywhere; }
 .practice-feedback > div + div { margin-top: 10px; }
 .practice-feedback blockquote { margin: 0 0 4px; padding-inline-start: 8px; border-inline-start: 2px solid var(--primary-active); color: var(--muted); }
+.practice-review-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

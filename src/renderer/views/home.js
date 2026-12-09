@@ -201,6 +201,9 @@ export default {
       });
     }
 
+    // 回答模式保存期间不把状态推送回写下拉，避免用户刚选的值被拨回
+    let answerModeSaving = 0;
+
     // 三项面试设置：值来自 app:state，改动直接走 saveConfig（与悬浮窗原来的处理器同一条 IPC）
     function renderControls(state, force = false) {
       const config = state?.config || {};
@@ -226,8 +229,8 @@ export default {
       }
 
       const mode = normalizeAnswerMode(config.llm?.answerMode);
-      answerSel.value = mode;
-      modeHint.textContent = ANSWER_MODES[mode].description;
+      if (!answerModeSaving && (force || document.activeElement !== answerSel)) answerSel.value = mode;
+      modeHint.textContent = ANSWER_MODES[normalizeAnswerMode(answerSel.value || mode)].description;
 
       // 录音保留：总开关关掉时只显示开关本身；打开后才显示三项（各自独立，未勾选的音源在录音结束后删除）
       const recording = config.recording || {};
@@ -691,10 +694,14 @@ export default {
       renderLaunchSummary(ctx.getState());
       const answerMode = normalizeAnswerMode(answerSel.value);
       modeHint.textContent = ANSWER_MODES[answerMode].description;
+      answerModeSaving += 1;
       void savePatch(
         { llm: { answerMode } },
         `已切换：${ANSWER_MODES[answerMode]?.shortLabel || answerMode}`,
-      );
+      ).finally(() => {
+        answerModeSaving = Math.max(0, answerModeSaving - 1);
+        renderControls(ctx.getState(), true);
+      });
     });
 
     async function runAction(action) {

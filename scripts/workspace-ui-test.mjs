@@ -767,6 +767,8 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
         noteVisible: Boolean(note?.getClientRects().length),
         buttonVisible: Boolean(button?.getClientRects().length),
         flashed: note?.classList.contains('note-flash'),
+        noteHidden: Boolean(note?.hidden),
+        dismissed: localStorage.getItem('interview-assistant.notes.dismissed'),
       };
     })()`);
     const closeProfileNote = () => win.webContents.executeJavaScript(
@@ -1757,6 +1759,15 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
         await click('submit');
         assert.equal(await execute("document.querySelector('.practice-text').textContent"), '我把接口 P95 延迟从 420ms 降到 160ms');
         assert.equal(await execute("document.querySelector('details.practice-card p').textContent"), '我优化了接口性能');
+        // 重练后保留上一次录音：复盘里应出现「播放上次录音」
+        assert.equal(await execute(`Boolean(document.querySelector('[data-play-key="previous"]'))`), true);
+        // 重练会清掉这一题的反馈：「生成全部反馈（1）」可用
+        assert.equal(await execute(`document.querySelector('[data-practice="feedback-all"]').textContent`), '生成全部反馈（1）');
+        // 导出练习记录：保存对话框所在的 IPC 换成桩，只验证渲染层把结果写进状态
+        ipcMain.removeHandler('practice:export');
+        ipcMain.handle('practice:export', async () => ({ ok: true, filePath: 'C:\\temp\\practice-export.md' }));
+        await click('export');
+        await waitFor(() => execute("document.querySelector('.practice-status').textContent.includes('已导出到')"));
         await click('retry');
         await editAnswer('手工草稿');
         await recordAgain();
@@ -1808,6 +1819,16 @@ export async function runWorkspaceUiTest({ app, openWorkspace, getWorkspaceWindo
         await editAnswer('我优化了接口性能，并对比了相同负载下的延迟。');
         await click('submit');
         assert.equal(await execute("document.querySelector('details.practice-card p').textContent"), '我优化了接口性能');
+        // 重练后这一题没有反馈：「生成全部反馈（1）」可用，生成完变禁用
+        assert.equal(await execute(`document.querySelector('[data-practice="feedback-all"]').textContent`), '生成全部反馈（1）');
+        const feedbackBeforeAll = feedbackRequests;
+        await click('feedback-all');
+        await waitDom('.practice-feedback blockquote');
+        assert.equal(feedbackRequests, feedbackBeforeAll + 1);
+        assert.equal(await execute(`document.querySelector('[data-practice="feedback-all"]').disabled`), true);
+        // 资料出题可以「重新选择资料」：回到资料勾选界面
+        await click('reselect');
+        await waitDom('input[value="practice-test-resume"]');
         await click('close');
         assert.equal(await execute('window.api.getState().then(({ session }) => session.id)'), beforeState);
         assert.equal(await execute(`window.api.listHistory({ sessionId: '${sessionA}' }).then(({ entries }) => entries.length)`), 2);
@@ -2737,7 +2758,13 @@ if (!meetingLite.channelsAfterComposer) failures.push('面试会议页的电平�
     const r = checkGuide;
     if (r.closedNote.noteVisible || !r.closedNote.buttonVisible || !r.reopenedNote.noteVisible ||
         r.reopenedNote.buttonVisible || !r.jumpReopenedNote.noteVisible || !r.jumpReopenedNote.flashed) {
-      failures.push('关闭说明后应能从页头恢复，检查清单跳转也应恢复并高亮说明');
+      failures.push(
+        `关闭说明后应能从页头恢复，检查清单跳转也应恢复并高亮说明（${JSON.stringify({
+          closed: r.closedNote,
+          reopened: r.reopenedNote,
+          jump: r.jumpReopenedNote,
+        })}）`,
+      );
     }
     if (r.candidate.tab !== 'models') failures.push(`画像行应打开「模型与简历」页签（实际 ${r.candidate.tab}）`);
     if (r.candidate.flashed !== 'settings-profile-tips') failures.push(`画像行应高亮 settings-profile-tips（实际 ${r.candidate.flashed}）`);

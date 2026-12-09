@@ -560,6 +560,7 @@ kbd {
 .qitem:last-child { margin-bottom: 0; }
 .qitem .meta { font-size: 10px; color: var(--muted); margin-left: 6px; }
 .qitem .meta.history { color: var(--warn-ink); }
+.qitem .meta.reask { color: var(--primary-active); }
 .qitem .meta.src {
   padding: 0 5px;
   border-radius: 999px;
